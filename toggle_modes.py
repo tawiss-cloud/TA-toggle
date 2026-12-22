@@ -25,6 +25,11 @@ import sys
 import webbrowser
 import winreg
 
+import hdr_auto
+import icon_cache
+import tray_menu
+import winapi_games
+
 # ===================== НАСТРОЙКИ =====================
 advanced_settings_enabled = False
 debug_enabled = False
@@ -155,6 +160,26 @@ TRANSLATIONS = {
         "settings_open_folder": "Открыть папку",
         "settings_nav_general": "Общие",
         "settings_nav_auto": "Автопереключение",
+        "settings_nav_hdr": "HDR",
+        "tray_game_hdr": "Авто-HDR для этой игры",
+        "tray_game_hdr_off": "Авто-HDR для этой игры (выключен в настройках)",
+        "tray_game_hdr_excluded": "Авто-HDR для этой игры (она в исключениях)",
+        "tray_game_exclude": "Добавить в исключения",
+        "tray_game_unexclude": "Убрать из исключений",
+        "notif_game_excluded": "🚫 {name} добавлена в исключения",
+        "notif_game_unexcluded": "✅ {name} убрана из исключений",
+        "settings_hdr_auto": "Автоматический HDR в играх",
+        "settings_hdr_auto_desc": "Для игр из списка ниже с включённым переключателем HDR включается при запуске игры и выключается, когда игра закрыта. Если HDR уже был включён, программа его не трогает. Пока HDR включён, режимы монитора не применяются. HDR переключается на мониторе, выбранном на странице «Режимы монитора».",
+        "settings_hdr_games_title": "Недавние игры",
+        "settings_hdr_games_hint": "Список заполняется сам, когда программа замечает игру (полноэкранное или безрамочное окно). Хранятся последние 20. Новые игры появляются с выключенным HDR. Изменения применяются после сохранения.",
+        "settings_hdr_games_empty": "Пока пусто: игры появятся здесь после первого запуска.",
+        "settings_hdr_last_seen": "Последний запуск: {date}",
+        "settings_hdr_remove": "Убрать",
+        "notif_hdr_auto_on": "✅ HDR включён: {name}",
+        "notif_hdr_auto_off": "✅ HDR выключен",
+        "notif_hdr_auto_failed": "❌ Не удалось включить HDR для {name}",
+        "notif_hdr_auto_off_failed": "❌ Не удалось выключить HDR",
+        "console_hdr_auto": "Авто-HDR для игр: {state}",
         "settings_nav_modes": "Режимы монитора",
         "settings_nav_advanced": "Дополнительно",
         "settings_theme_title": "Тема оформления",
@@ -348,6 +373,26 @@ TRANSLATIONS = {
         "settings_open_folder": "Open folder",
         "settings_nav_general": "General",
         "settings_nav_auto": "Auto-switching",
+        "settings_nav_hdr": "HDR",
+        "tray_game_hdr": "Auto HDR for this game",
+        "tray_game_hdr_off": "Auto HDR for this game (off in settings)",
+        "tray_game_hdr_excluded": "Auto HDR for this game (it is excluded)",
+        "tray_game_exclude": "Add to exclusions",
+        "tray_game_unexclude": "Remove from exclusions",
+        "notif_game_excluded": "🚫 {name} added to exclusions",
+        "notif_game_unexcluded": "✅ {name} removed from exclusions",
+        "settings_hdr_auto": "Automatic HDR in games",
+        "settings_hdr_auto_desc": "For games in the list below with HDR switched on, HDR is turned on when the game starts and turned off when the game is closed. If HDR was already on, the program leaves it alone. While HDR is on, monitor modes are not applied. HDR is switched on the monitor selected on the \"Monitor modes\" page.",
+        "settings_hdr_games_title": "Recent games",
+        "settings_hdr_games_hint": "The list fills itself when the program notices a game (a fullscreen or borderless window). The last 20 are kept. New games appear with HDR off. Changes take effect after saving.",
+        "settings_hdr_games_empty": "Nothing here yet: games appear after their first launch.",
+        "settings_hdr_last_seen": "Last launch: {date}",
+        "settings_hdr_remove": "Remove",
+        "notif_hdr_auto_on": "✅ HDR turned on: {name}",
+        "notif_hdr_auto_off": "✅ HDR turned off",
+        "notif_hdr_auto_failed": "❌ Could not turn HDR on for {name}",
+        "notif_hdr_auto_off_failed": "❌ Could not turn HDR off",
+        "console_hdr_auto": "Auto HDR for games: {state}",
         "settings_nav_modes": "Monitor modes",
         "settings_nav_advanced": "Advanced",
         "settings_theme_title": "Theme",
@@ -566,6 +611,8 @@ VCP_PAIR_DELAY = 0.08
 _DC_GET_SOURCE_NAME = 1
 _DC_GET_ADVANCED_COLOR_INFO = 9
 _DC_GET_ADVANCED_COLOR_INFO_2 = 15
+_DC_SET_ADVANCED_COLOR_STATE = 10   # DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE (Win10 1709+, Win11 до 23H2)
+_DC_SET_HDR_STATE = 16              # DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE (Win11 24H2+)
 _DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR = 2
 _QDC_ONLY_ACTIVE_PATHS = 0x00000002
 _CCHDEVICENAME = 32
@@ -613,6 +660,10 @@ class _DC_ADVANCED_COLOR_INFO_2(ctypes.Structure):
                 ("colorEncoding", ctypes.wintypes.UINT), ("bitsPerColorChannel", ctypes.wintypes.UINT),
                 ("activeColorMode", ctypes.wintypes.UINT)]
 
+class _DC_SET_STATE(ctypes.Structure):
+    """SET_ADVANCED_COLOR_STATE и SET_HDR_STATE: заголовок и одно поле, нулевой бит которого значит «включить»."""
+    _fields_ = [("header", _DC_HEADER), ("value", ctypes.wintypes.UINT)]
+
 class _DC_SOURCE_DEVICE_NAME(ctypes.Structure):
     _fields_ = [("header", _DC_HEADER),
                 ("viewGdiDeviceName", ctypes.wintypes.WCHAR * _CCHDEVICENAME)]
@@ -631,6 +682,8 @@ _dc_user32.QueryDisplayConfig.argtypes = [
 _dc_user32.QueryDisplayConfig.restype = ctypes.c_long
 _dc_user32.DisplayConfigGetDeviceInfo.argtypes = [ctypes.c_void_p]
 _dc_user32.DisplayConfigGetDeviceInfo.restype = ctypes.c_long
+_dc_user32.DisplayConfigSetDeviceInfo.argtypes = [ctypes.c_void_p]
+_dc_user32.DisplayConfigSetDeviceInfo.restype = ctypes.c_long
 _dc_user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
 _dc_user32.GetMonitorInfoW.restype = ctypes.wintypes.BOOL
 _dc_dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR.argtypes = [
@@ -807,7 +860,8 @@ def _query_windows_hdr():
         raise OSError("активные дисплеи не найдены")
     idx = _resolve_monitor_index(redetect=False)
     if idx is None:
-        idx = 0
+        # Наш монитор не найден (например, отключён): монитор 0 мог бы оказаться чужим и дать ответ не про тот дисплей.
+        raise OSError("монитор не определён")
     path, by_name = _dc_target_path_for_monitor(idx, paths)
     if path is None:
         # Лучше честная ошибка (проверка уйдёт на яркость), чем ответ по чужому монитору.
@@ -827,6 +881,47 @@ def _query_windows_hdr():
     if _WIN_BUILD < _WIN11_22H2_BUILD:
         return "hdr"
     return "unsure"
+
+def _dc_set_hdr(enable, verify):
+    """Включает или выключает HDR на выбранном мониторе через DisplayConfig.
+    Возвращает (успех, пояснение для лога). Успех – только когда новое состояние подтвердила verify(enable).
+    Windows 11 24H2+ (там есть V2-запрос) включает HDR командой SET_HDR_STATE, более ранние сборки –
+    SET_ADVANCED_COLOR_STATE. Вторую команду на 24H2 пробуем только если первую система вообще не приняла:
+    если она приняла, но HDR не изменился, вторая могла бы лишь включить автоуправление цветом."""
+    try:
+        paths = _dc_active_paths()
+        if not paths:
+            return False, "активные дисплеи не найдены"
+        idx = _resolve_monitor_index(redetect=False)
+        if idx is None:
+            return False, "монитор не определён"   # переключать HDR на «мониторе 0» нельзя: он может оказаться чужим
+        path, _by_name = _dc_target_path_for_monitor(idx, paths)
+        if path is None:
+            return False, "не удалось сопоставить монитор с дисплеем Windows"
+        if _try_advanced_color_v2(path)[1] is None:
+            methods = [("SET_HDR_STATE", _DC_SET_HDR_STATE),
+                       ("SET_ADVANCED_COLOR_STATE", _DC_SET_ADVANCED_COLOR_STATE)]
+        else:
+            methods = [("SET_ADVANCED_COLOR_STATE", _DC_SET_ADVANCED_COLOR_STATE)]
+        problems = []
+        for label, code in methods:
+            req = _DC_SET_STATE()
+            req.header.type = code
+            req.header.size = ctypes.sizeof(_DC_SET_STATE)
+            req.header.adapterId = path.targetInfo.adapterId
+            req.header.id = path.targetInfo.id
+            req.value = 1 if enable else 0
+            ret = _dc_user32.DisplayConfigSetDeviceInfo(ctypes.byref(req.header))
+            if ret != 0:
+                problems.append(f"{label}: код ошибки {ret}")
+                continue
+            if verify(enable):
+                return True, label
+            problems.append(f"{label}: команда принята, но состояние не изменилось за отведённое время")
+            break
+        return False, "; ".join(problems)
+    except Exception as e:
+        return False, str(e)
 
 current_mode_index = 0
 last_switch_time = 0
@@ -979,7 +1074,7 @@ halo_verified_value = None  # значение Halo, уже сверенное �
 halo_readable = None  # умеет ли монитор отдавать текущий Halo (0x46): None – не проверяли, False – нет
 ui_theme = "dark"  # тема окон: dark (по умолчанию) / light / system
 # Версия программы и репозиторий для проверки обновлений. При выпуске новой версии меняется только APP_VERSION.
-APP_VERSION = "1.5.2"
+APP_VERSION = "1.6.0"
 GITHUB_REPO = "tawiss-cloud/TA-toggle"
 UPDATE_CHECK_INTERVAL = 14 * 24 * 3600  # автоматическая проверка – раз в 14 дней
 auto_update_check = False   # автоматическая проверка обновлений (по умолчанию выключена)
@@ -1002,10 +1097,11 @@ def normalize_process_name(text):
         name += ".exe"
     return name if name.endswith(".exe") and len(name) > 4 else None
 
-def is_excluded_process(process_name):
+def is_excluded_process(process_name, include_custom=True):
+    """Исключён ли процесс. include_custom=False – учитываются только встроенные исключения (браузеры, Проводник…)."""
     name = process_name.lower()
     return (name in [p.lower() for p in EXCLUDED_PROCESSES]
-            or (custom_exclusions_enabled and name in custom_excluded_processes))
+            or (include_custom and custom_exclusions_enabled and name in custom_excluded_processes))
 
 def _win32_window_origin(win):
     """Реальная позиция окна от самой Windows (GetWindowRect внешней рамки) или None.
@@ -1083,23 +1179,25 @@ _LOG_TAIL_LINES = 400
 _log_head = []
 _log_tail = collections.deque(maxlen=_LOG_TAIL_LINES)
 _log_skipped = [0]   # сколько записей между началом и концом журнала уже вытеснено
+_log_lock = threading.RLock()   # журнал пишут из многих потоков: без блокировки сбивался счётчик и «голова» росла сверх лимита
 
 def log(msg):
     timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
     line = f"[{timestamp}] {msg}"
-    if len(_log_head) < _LOG_HEAD_LINES:
-        _log_head.append(line)
-    else:
-        if len(_log_tail) == _LOG_TAIL_LINES:
-            _log_skipped[0] += 1
-        _log_tail.append(line)
-    if is_debug_active():
-        print(msg)
-        try:
-            with open(DEBUG_LOG_FILE, "a", encoding="utf-8") as f:
-                f.write(f"{line}\n")
-        except Exception:
-            pass
+    with _log_lock:
+        if len(_log_head) < _LOG_HEAD_LINES:
+            _log_head.append(line)
+        else:
+            if len(_log_tail) == _LOG_TAIL_LINES:
+                _log_skipped[0] += 1
+            _log_tail.append(line)
+        if is_debug_active():
+            print(msg)
+            try:
+                with open(DEBUG_LOG_FILE, "a", encoding="utf-8") as f:
+                    f.write(f"{line}\n")
+            except Exception:
+                pass
 
 def get_key_name(vk_code):
     try:
@@ -1259,6 +1357,7 @@ def load_settings():
                     halo_enabled = any(isinstance(m.get('halo'), int) for m in modes)
                 if data.get('ui_theme') in ('dark', 'light', 'system'):
                     ui_theme = data['ui_theme']
+                hdr_auto.load_settings(data)
                 legacy_migrated = bool(data.get('migrated_from_legacy', False))
                 if isinstance(data.get('autostart_target'), str):
                     autostart_target = data['autostart_target']
@@ -1352,6 +1451,7 @@ def _save_settings_unlocked():
             'media_delay_seconds': media_delay_seconds,
             'custom_exclusions_enabled': custom_exclusions_enabled,
             'halo_enabled': halo_enabled,
+            **hdr_auto.settings_data(),
             'ui_theme': ui_theme,
             'migrated_from_legacy': legacy_migrated,
             'autostart_target': autostart_target,
@@ -2620,7 +2720,10 @@ def list_windowed_processes():
     user32.EnumWindows(enum_proc_type(callback), 0)
     return sorted(found.items())
 
-def is_game_window(hwnd):
+def is_game_window(hwnd, ignore_custom=False, process_name=None):
+    """Похоже ли окно на игру. ignore_custom=True – свои исключения не учитываются (нужно меню трея: игру,
+    уже добавленную в исключения, оттуда можно убрать); встроенные исключения действуют всегда.
+    process_name – имя процесса окна, если вызывающий его уже получил (так процесс не открывается второй раз)."""
     global last_excluded_process_logged, last_media_player_logged
     if not hwnd:
         return False
@@ -2652,9 +2755,9 @@ def is_game_window(hwnd):
     if user32.IsIconic(hwnd):
         return False
     is_game = covers_most and (not has_caption or is_popup)
-    process_name = get_process_name(hwnd)
+    process_name = process_name or get_process_name(hwnd)
     if process_name:
-        if is_excluded_process(process_name):
+        if is_excluded_process(process_name, include_custom=not ignore_custom):
             if process_name != last_excluded_process_logged:
                 log(f"Исключён процесс {process_name}")
                 last_excluded_process_logged = process_name
@@ -2726,6 +2829,73 @@ def delayed_media_switch(hwnd):
             log("Медиаплеер подтверждён, но игровой режим уже активен")
             game_window_hwnd = hwnd
             last_reported_state = True
+            # Отслеживание перешло к плееру, поэтому и подсказка трея должна называть его: иначе в ней оставался бы
+            # процесс игры, включившей режим, и после закрытия игры она продолжала бы висеть там, пока открыт плеер.
+            try:
+                update_tray_title(current_mode_index, get_process_name(hwnd))
+            except Exception as e:
+                log(f"Не удалось обновить подсказку трея: {e}")
+
+# ===================== Авто-HDR: что остаётся в основном файле =====================
+# Сама логика – в hdr_auto.py, вызовы Windows – в winapi_games.py, кэш значков – в icon_cache.py.
+game_icons = icon_cache.IconCache(os.path.join(DATA_DIR, "icons"), extract_png=winapi_games.extract_icon_png,
+                                  exe_path_for=winapi_games.process_full_path, log=log)
+
+def tray_refresh():
+    """Меню трея в Windows собирается заранее, а не при показе: после смены игры или настроек его надо пересобрать."""
+    icon = tray_icon
+    if icon is None:
+        return
+    try:
+        icon.update_menu()
+    except Exception as e:
+        log(f"Не удалось обновить меню трея: {e}")
+
+def is_custom_excluded(key):
+    """Есть ли игра в своих исключениях (учитывается, только когда свои исключения включены в настройках)."""
+    return bool(key) and custom_exclusions_enabled and key in custom_excluded_processes
+
+def custom_exclusion_toggle(key):
+    """Добавляет игру в свои исключения или убирает из них. "added" / "removed"; None, если свои исключения
+    выключены или процесс уже во встроенных исключениях."""
+    if not key or not custom_exclusions_enabled:
+        return None
+    if key in custom_excluded_processes:
+        custom_excluded_processes.remove(key)
+        result = "removed"
+    else:
+        if is_excluded_process(key, include_custom=False):
+            return None
+        custom_excluded_processes.append(key)
+        result = "added"
+    save_settings()
+    if result == "added":
+        check_active_game_exclusion({key})   # игра шла в игровом режиме – вернуть стандартный
+        hdr_auto.after_settings_saved()      # и вернуть HDR, если он был от нас
+    return result
+
+def _settings_game_icon(key, size=24):
+    """Значок игры для списка в окне настроек: только из кэша (exe и процессы не трогаем). Нет значка – прозрачная
+    заготовка того же размера, чтобы названия в списке выстраивались в один столбец."""
+    try:
+        png = game_icons.file(key)
+        if os.path.isfile(png):
+            image = Image.open(png).convert("RGBA").resize((size, size), getattr(Image, "Resampling", Image).LANCZOS)
+            buf = io.BytesIO()
+            image.save(buf, "PNG")
+            return tk.PhotoImage(data=base64.b64encode(buf.getvalue()).decode("ascii"))
+    except Exception as e:
+        log(f"Не удалось показать значок игры {key}: {e}")
+    return tk.PhotoImage(width=size, height=size)
+
+def _hdr_last_seen_text(ts):
+    if not isinstance(ts, (int, float)) or isinstance(ts, bool) or ts <= 0:
+        return ""
+    fmt = "%d.%m.%Y %H:%M" if current_language == "ru" else "%Y-%m-%d %H:%M"
+    try:
+        return t("settings_hdr_last_seen", date=time.strftime(fmt, time.localtime(ts)))
+    except (OverflowError, OSError, ValueError):
+        return ""
 
 def monitor_loop():
     global game_counter, game_window_hwnd
@@ -2738,17 +2908,23 @@ def monitor_loop():
     while not stop_hotkey_thread:
         lock_held = False
         try:
+            hwnd = user32.GetForegroundWindow()
+
             if not auto_switch_enabled:
                 # Состояние при смене настройки сбрасывает on_auto_switch_changed() (под game_state_lock).
+                # Авто-HDR и запоминание игры для меню трея от автопереключения режимов не зависят.
+                with game_state_lock:
+                    hdr_auto.step(hwnd)
                 time.sleep(1)
                 continue
-
-            hwnd = user32.GetForegroundWindow()
 
             # game_state_lock держим на всё решение и применение режима (release – перед каждым
             # выходом и в except), чтобы другие потоки не вклинились.
             game_state_lock.acquire()
             lock_held = True
+
+            # Авто-HDR: запись запусков в список, включение и возврат HDR. Идёт до любой ветки ниже (и до ручного режима).
+            hdr_auto.step(hwnd)
 
             # ==================== РУЧНОЙ РЕЖИМ ====================
             if manual_override_active:
@@ -2847,7 +3023,10 @@ def monitor_loop():
                             media_timer = None
                             log("Обнаружена игра – таймер медиа отменён")
                     if game_counter >= GAME_THRESHOLD:
-                        if last_reported_state != True:
+                        if hdr_auto.claims(hwnd):
+                            # HDR для этой игры ведёт авто-HDR: режимы монитора в HDR не применяем.
+                            pass
+                        elif last_reported_state != True:
                             # Логируем попытку один раз на окно – при смене окна
                             # (новая игра) лог пишется заново.
                             if not game_switch_attempt_logged or game_switch_attempt_hwnd != hwnd:
@@ -3650,6 +3829,12 @@ class W11Page(tk.Frame):
     def gap(self, px=16):
         return self._place(tk.Frame(self, height=px, bg=self.pal["bg"]), 0)
 
+    def holder(self):
+        """Пустой контейнер на всю ширину страницы: в нём содержимое можно пересобирать (например, список)."""
+        frame = tk.Frame(self, bg=self.pal["bg"])
+        frame.columnconfigure(0, weight=1)
+        return self._place(frame, 0)
+
 
 def ui_entry(parent, pal, textvariable=None, width=8, justify="left"):
     return tk.Entry(parent, textvariable=textvariable, width=width, justify=justify, bg=pal["field"],
@@ -3689,7 +3874,7 @@ def ui_toggle(parent, pal, variable, command=None, bg=None):
     trace = variable.trace_add("write", refresh)
     frame.bind("<Destroy>", lambda e: _safe_untrace(variable, trace), add="+")
     refresh()
-    frame.toggle, frame.state_label = toggle, label
+    frame.toggle = toggle
     return frame
 
 def _safe_untrace(variable, trace):
@@ -3707,7 +3892,7 @@ def ui_bind_wheel(widget, canvas):
     for child in widget.winfo_children():
         ui_bind_wheel(child, canvas)
 
-def ui_scrolled_page(window, pal, page_factory, footer_height=0):
+def ui_scrolled_page(window, pal, page_factory):
     """Прокручиваемая страница. Возвращает (page, canvas, update_scroll)."""
     holder = tk.Frame(window, bg=pal["bg"])
     holder.pack(side="top", fill="both", expand=True)
@@ -3770,9 +3955,10 @@ def _redact_log_text(text):
 
 def collect_recent_log():
     """(текст, число строк): начало журнала (запуск программы) и последние записи."""
-    lines = list(_log_head)
-    skipped = _log_skipped[0]
-    tail = list(_log_tail)
+    with _log_lock:   # снимок целиком: пока журнал пишут другие потоки, list(deque) мог бросить RuntimeError
+        lines = list(_log_head)
+        skipped = _log_skipped[0]
+        tail = list(_log_tail)
     if skipped:
         lines.append(f"... {skipped} lines skipped ...")
     lines += tail
@@ -4089,6 +4275,7 @@ def reset_settings_to_defaults():
     custom_exclusions_enabled = False
     halo_enabled = False
     halo_verified_value = None
+    hdr_auto.reset()
     auto_update_check = False
     last_update_check = 0.0
     update_info = None
@@ -4104,6 +4291,7 @@ def reset_settings_to_defaults():
     except Exception as e:
         log(f"Сброс: не удалось отключить автозапуск: {e}")
     save_settings()
+    hdr_auto.after_settings_saved()   # идущую HDR-сессию закроет, вернув HDR, и почистит значки
     if (HOTKEY_MODIFIERS, HOTKEY_VK) != prev_hotkey:
         request_hotkey_update(HOTKEY_MODIFIERS, HOTKEY_VK)
     update_tray_icon(current_mode_index)
@@ -4196,6 +4384,10 @@ def create_settings_window(start_page="general"):
                 global advanced_settings_enabled, debug_enabled
                 advanced_settings_enabled = advanced_var.get()
                 debug_enabled = debug_var.get()
+
+                # Применяет правки списка и закрывает HDR-сессию, ставшую ненужной (в отдельном потоке), чистит значки
+                # и обновляет меню трея: его пункты игры зависят от настроек (свои исключения, авто-HDR).
+                hdr_auto.apply_ui_changes(hdr_auto_var.get(), hdr_flags, hdr_removed)
 
                 global monitor_manual, monitor_device_path
                 previous_monitor = (monitor_manual, monitor_device_path)
@@ -4417,7 +4609,8 @@ def create_settings_window(start_page="general"):
 
         page, _canvas1 = make_page("general", t("settings_nav_general"))
         pages_canvases = [_canvas1]
-        for key, caption in (("auto", t("settings_nav_auto")), ("modes", t("settings_nav_modes")),
+        for key, caption in (("auto", t("settings_nav_auto")), ("hdr", t("settings_nav_hdr")),
+                             ("modes", t("settings_nav_modes")),
                              ("advanced", t("settings_nav_advanced")), ("about", t("settings_nav_about"))):
             pages_canvases.append(make_page(key, caption)[1])
 
@@ -4787,6 +4980,52 @@ def create_settings_window(start_page="general"):
         toggle_exclusions_block()
         custom_excl_var.trace_add("write", lambda *a: toggle_exclusions_block())
 
+        # ---------- HDR ----------
+        page = pages["hdr"]
+        card = page.card()
+        row = card.add_row(t("settings_hdr_auto"), desc=t("settings_hdr_auto_desc"))
+        hdr_auto_var = tk.BooleanVar(value=hdr_auto.is_enabled())
+        ui_toggle(row.right, pal, hdr_auto_var).pack()
+
+        page.section(t("settings_hdr_games_title"))
+        # Правки списка копятся здесь и применяются кнопкой «Сохранить»; за время, пока окно открыто, список мог
+        # пополниться новыми играми, поэтому при сохранении меняем только то, что поправил пользователь.
+        hdr_local = hdr_auto.snapshot_games()
+        hdr_flags = {g["name"]: bool(g["hdr"]) for g in hdr_local}
+        hdr_removed = set()
+        hdr_icons = {}   # имя игры -> PhotoImage; ссылки держим здесь, иначе Tk удалит картинки
+        card = page.card()
+        card.add_row(None, desc=t("settings_hdr_games_hint"))
+        page.gap(10)
+        hdr_list_holder = page.holder()
+
+        def render_hdr_games():
+            for child in hdr_list_holder.winfo_children():
+                child.destroy()
+            games_card = W11Card(hdr_list_holder, pal)
+            games_card.pack(fill="x")
+            visible = [g for g in hdr_local if g["name"] not in hdr_removed]
+            if not visible:
+                games_card.add_row(None, desc=t("settings_hdr_games_empty"))
+            for g in visible:
+                game_row = games_card.add_row(g["name"], desc=_hdr_last_seen_text(g.get("last_seen")) or None)
+                if g["name"] not in hdr_icons:
+                    hdr_icons[g["name"]] = _settings_game_icon(g["name"])
+                tk.Label(game_row.left.master, image=hdr_icons[g["name"]], bg=pal["card"], bd=0).pack(
+                    side="left", padx=(0, 12), before=game_row.left)
+                flag_var = tk.BooleanVar(value=hdr_flags.get(g["name"], False))
+                flag_var.trace_add("write", lambda *a, n=g["name"], v=flag_var: hdr_flags.__setitem__(n, bool(v.get())))
+                ui_toggle(game_row.right, pal, flag_var).pack(side="right")
+                W11Button(game_row.right, pal, t("settings_hdr_remove"), lambda n=g["name"]: remove_hdr_game(n),
+                          padx=12, pady=4).pack(side="right", padx=(0, 14))
+            update_scroll()
+
+        def remove_hdr_game(name):
+            hdr_removed.add(name)
+            window.after(0, render_hdr_games)   # не пересобираем список внутри обработчика нажатия его же кнопки
+
+        render_hdr_games()
+
         # ---------- Режимы монитора ----------
         page = pages["modes"]
         def build_mode_card(title, mode):
@@ -5076,7 +5315,7 @@ def create_settings_window(start_page="general"):
         W11Button(row.right, pal, t("settings_open_folder"), open_settings_folder).pack()
 
         # ---------- завершение ----------
-        for key, canvas_ in zip(("general", "auto", "modes", "advanced", "about"), pages_canvases):
+        for key, canvas_ in zip(("general", "auto", "hdr", "modes", "advanced", "about"), pages_canvases):
             ui_bind_wheel(pages[key], canvas_)
         _settings_ui["window"] = window
         _settings_ui["show_page"] = show_page
@@ -5136,10 +5375,28 @@ def set_hdr_color_preset():
     except Exception as e:
         log(f"Ошибка: {e}")
 
+def on_tray_game_hdr(icon, tray_item):
+    game = hdr_auto.current_game
+    if game is None:
+        return
+    hdr_auto.toggle_game(game["name"])   # без уведомления: при смене HDR экран мигает, его всё равно не видно
+
+def on_tray_game_exclusion(icon, tray_item):
+    game = hdr_auto.current_game
+    if game is None:
+        return
+    result = custom_exclusion_toggle(game["name"])
+    if result == "added":
+        show_notification(t("notif_game_excluded", name=game["display"]))
+    elif result == "removed":
+        show_notification(t("notif_game_unexcluded", name=game["display"]))
+
 def rebuild_tray_menu():
     if tray_icon:
         try:
+            # Сверху пункты про запущенную игру (скрыты, пока игры нет), ниже обычное меню.
             tray_icon.menu = Menu(
+                *hdr_auto.tray_menu_items(item, Menu, on_tray_game_hdr, on_tray_game_exclusion),
                 item(t("menu_about"), on_about),
                 item(t("menu_settings"), on_settings),
                 item(t("menu_exit"), on_quit)
@@ -5165,6 +5422,7 @@ def on_quit(icon, item):
         if media_timer is not None:
             media_timer.cancel()
             media_timer = None
+    hdr_auto.shutdown()   # если HDR включили мы, возвращаем его до выхода
     try:
         if hotkey_thread_id:
             user32.PostThreadMessageW(hotkey_thread_id, 0x0012, 0, 0)   # WM_QUIT: GetMessageW вернёт 0, цикл закончится
@@ -5282,6 +5540,21 @@ def acquire_single_instance():
     _instance_mutex_handle = handle
     return True
 
+# ===================== Подключение модулей авто-HDR =====================
+winapi_games.log = log
+tray_menu.log = log
+hdr_auto.configure(
+    log=log, t=t, save_settings=save_settings, show_notification=show_notification,
+    normalize_process_name=normalize_process_name, game_state_lock=game_state_lock,
+    is_stopping=lambda: stop_hotkey_thread, get_process_name=get_process_name, is_game_window=is_game_window,
+    is_media_player_name=_is_media_player_name, list_windowed_processes=list_windowed_processes,
+    is_hdr_enabled=is_hdr_enabled, is_hdr_blocked=is_hdr_blocked, hdr_cache_lock=hdr_cache_lock,
+    hdr_method_cache=hdr_method_cache, reset_confirmed_hdr=reset_confirmed_hdr,
+    apply_mode_settings=apply_mode_settings, get_current_mode_index=lambda: current_mode_index,
+    dc_set_hdr=_dc_set_hdr, tray_refresh=tray_refresh, is_custom_excluded=is_custom_excluded,
+    custom_exclusions_enabled=lambda: custom_exclusions_enabled, excluded_names=lambda: list(custom_excluded_processes),
+    GAME_THRESHOLD=GAME_THRESHOLD, winapi=winapi_games, icons=game_icons)
+
 if __name__ == "__main__":
     load_settings()
     if not acquire_single_instance():
@@ -5292,6 +5565,7 @@ if __name__ == "__main__":
     print(t("console_standard", dimming=modes[0]['local_dimming'], brightness=modes[0]['brightness']))
     print(t("console_gaming", dimming=modes[1]['local_dimming'], brightness=modes[1]['brightness']))
     print(t("console_hdr", auto=hdr_settings['auto_set_preset'], preset=hdr_settings['preset_number']))
+    print(t("console_hdr_auto", state=t("console_on") if hdr_auto.is_enabled() else t("console_off")))
     print(t("console_auto_switch", state=t("console_on") if auto_switch_enabled else t("console_off")))
     print(t("console_media", state=t("console_enabled") if media_players_enabled else t("console_disabled")))
     print(t("console_media_delay", delay=media_delay_seconds))
@@ -5305,12 +5579,13 @@ if __name__ == "__main__":
     tk_thread = threading.Thread(target=start_tkinter, daemon=True)
     tk_thread.start()
 
-    tray_icon = pystray.Icon("monitor_toggle")
+    tray_icon = tray_menu.TrayIcon("monitor_toggle")
     tray_icon.icon = create_image(current_mode_index)
     rebuild_tray_menu()
 
     threading.Thread(target=lambda: hotkey_listener(tray_icon), daemon=True).start()
     threading.Thread(target=monitor_loop, daemon=True).start()
+    hdr_auto.start_background()   # быстрый наблюдатель за запуском игр и очистка кэша значков
 
     print(t("console_started", mode=get_mode_name(current_mode_index)))
     if auto_switch_enabled:
