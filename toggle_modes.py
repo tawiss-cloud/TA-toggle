@@ -1069,7 +1069,7 @@ custom_excluded_processes = []
 halo_verified_value = None  # значение Halo, уже сверенное с монитором (одинаковые уровни в обоих режимах)
 halo_readable = None  # умеет ли монитор отдавать текущий Halo (0x46): None – не проверяли, False – нет
 # Версия программы и репозиторий для проверки обновлений. При выпуске новой версии меняется только APP_VERSION.
-APP_VERSION = "1.6.1"
+APP_VERSION = "1.6.0"
 GITHUB_REPO = "tawiss-cloud/TA-toggle"
 legacy_migrated = False     # настройки уже перенесены из папки программы в AppData
 
@@ -3366,7 +3366,14 @@ class ProgramListEditor:
             return False
         self.items.insert(0, self.new_item(name))
         self._entry_var.set("")
-        self._render()
+        if self._wraps:                 # добавляем одну строку наверх, остальные не трогаем
+            self._add_item_row(self.items[0])
+            self._order.insert(0, name)
+            self._card.reorder([self._wraps[n] for n in self._order])
+            ui_rebind_wheel(self._wraps[name])
+            self.update_scroll()
+        else:
+            self._render()              # был пустой список с подписью вместо строк
         return True
 
     def add_from_entry(self):
@@ -3374,7 +3381,20 @@ class ProgramListEditor:
 
     def remove(self, name):
         self.items = [item for item in self.items if item["name"] != name]
-        self.window.after(0, self._render)   # не пересобираем список внутри обработчика нажатия его же кнопки
+        self.window.after(0, self._drop_row, name)   # не удаляем строку внутри обработчика нажатия её же кнопки
+
+    def _drop_row(self, name):
+        """Убирает одну строку, остальные остаются на месте."""
+        wrap = self._wraps.pop(name, None)
+        if wrap is None:
+            return
+        wrap.destroy()
+        self._order.remove(name)
+        if self._order:
+            self._card.reorder([self._wraps[n] for n in self._order])   # у новой верхней строки прячем черту
+            self.update_scroll()
+        else:
+            self._render()
 
     def _icon(self, name):
         if name not in self._icons:
@@ -3382,30 +3402,33 @@ class ProgramListEditor:
         return self._icons[name]
 
     def _render(self):
-        pal = self.pal
         for child in self._list_holder.winfo_children():
             child.destroy()
-        card = W11Card(self._list_holder, pal)
+        card = W11Card(self._list_holder, self.pal)
         card.pack(fill="x")
         self._card, self._wraps = card, {}
         if not self.items:
             card.add_row(None, desc=self.empty_text)
         position = {name: n for n, name in enumerate(self._order)}
         for item in sorted(self.items, key=lambda it: position.get(it["name"], -1)):   # только что добавленные – сверху
-            description = self.describe(item) if self.describe else None
-            row = card.add_row(item["name"], desc=description or None)
-            self._wraps[item["name"]] = row.left.master.master
-            tk.Label(row.left.master, image=self._icon(item["name"]), bg=pal["card"], bd=0).pack(
-                side="left", padx=(0, 12), before=row.left)
-            if self.with_toggle:
-                variable = tk.BooleanVar(value=bool(item.get("on")))
-                variable.trace_add("write", lambda *a, it=item, v=variable: it.__setitem__("on", bool(v.get())))
-                ui_toggle(row.right, pal, variable).pack(side="right")
-            W11Button(row.right, pal, t("settings_list_remove"), lambda n=item["name"]: self.remove(n),
-                      padx=12, pady=4).pack(side="right", padx=(0, 14) if self.with_toggle else (0, 0))
+            self._add_item_row(item)
         self._order = [name for name in self._wraps]
         ui_rebind_wheel(card)   # у новых строк своей привязки колеса нет
         self.update_scroll()
+
+    def _add_item_row(self, item):
+        pal = self.pal
+        description = self.describe(item) if self.describe else None
+        row = self._card.add_row(item["name"], desc=description or None)
+        self._wraps[item["name"]] = row.left.master.master
+        tk.Label(row.left.master, image=self._icon(item["name"]), bg=pal["card"], bd=0).pack(
+            side="left", padx=(0, 12), before=row.left)
+        if self.with_toggle:
+            variable = tk.BooleanVar(value=bool(item.get("on")))
+            variable.trace_add("write", lambda *a, it=item, v=variable: it.__setitem__("on", bool(v.get())))
+            ui_toggle(row.right, pal, variable).pack(side="right")
+        W11Button(row.right, pal, t("settings_list_remove"), lambda n=item["name"]: self.remove(n),
+                  padx=12, pady=4).pack(side="right", padx=(0, 14) if self.with_toggle else (0, 0))
 
     def _sorted_names(self):
         """Включённые – вверх; внутри групп порядок прежний (свежие выше)."""
