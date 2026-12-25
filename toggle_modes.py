@@ -6,7 +6,7 @@ from pystray import MenuItem as item, Menu
 from PIL import Image, ImageDraw
 import threading
 import tkinter as tk
-from tkinter import ttk, colorchooser
+from tkinter import ttk, colorchooser, filedialog
 import json
 import urllib.parse
 import subprocess
@@ -123,14 +123,14 @@ TRANSLATIONS = {
         "settings_media_players": "Включать медиаплееры (MPC, VLC, PotPlayer) в игровой режим",
         "settings_media_delay_label": "Задержка перед переключением для медиаплееров (сек):",
         "settings_exclusions_group": "Свои исключения",
-        "settings_exclusions_hint": "Программы из этого списка не считаются играми и не включают игровой режим. Имя процесса окна может отличаться от запускаемого exe (например, у игр на Unreal Engine) – надёжнее выбирать из запущенных. Встроенные исключения (браузеры, Проводник и др.) остаются в силе. Изменения применяются после сохранения.",
+        "settings_exclusions_hint": "Программы из этого списка не считаются играми и не включают игровой режим. Добавить можно, указав exe-файл (для игр на Unreal Engine нужный файл обычно находится сам) или выбрав из запущенных. Встроенные исключения (браузеры, Проводник и др.) остаются в силе. Изменения применяются после сохранения.",
         "settings_exclusions_empty": 'Список пуст.',
         "settings_list_add": "Добавить",
         "settings_list_running": "Выбрать из запущенных",
         "settings_list_running_title": "Запущенные программы",
         "settings_list_running_hint": "Программы с видимыми окнами. Выберите нужную (двойной щелчок или кнопка «Добавить») – будет добавлено точное имя процесса окна.",
         "settings_list_refresh": "Обновить",
-        "err_list_invalid": "Введите имя, например game.exe",
+        "err_list_invalid": "Нужен файл .exe",
         "err_list_duplicate": "Уже есть в списке",
         "err_list_builtin": "Это встроенное исключение",
         "settings_range_1_60": "(1-60)",
@@ -176,7 +176,7 @@ TRANSLATIONS = {
         "settings_hdr_auto": "Автоматический HDR в играх",
         "settings_hdr_auto_desc": "Для игр из списка ниже с включённым переключателем HDR включается при запуске игры и выключается, когда игра закрыта. Если HDR уже был включён, программа его не трогает. Пока HDR включён, режимы монитора не применяются. HDR переключается на мониторе, выбранном на странице «Режимы монитора».",
         "settings_hdr_games_title": "Недавние игры",
-        "settings_hdr_games_hint": 'Список заполняется сам, когда программа замечает игру (полноэкранное или безрамочное окно). Игру можно добавить и вручную по имени процесса. Игры с включённым HDR показаны вверху. Хранятся последние 20. Новые игры появляются с выключенным HDR, добавленные вручную с включённым. Изменения применяются после сохранения.',
+        "settings_hdr_games_hint": 'Список заполняется сам, когда программа замечает игру (полноэкранное или безрамочное окно). Игру можно добавить и вручную, указав её exe-файл. Игры с включённым HDR показаны вверху. Хранятся последние 20. Новые игры появляются с выключенным HDR, добавленные вручную с включённым. Изменения применяются после сохранения.',
         "settings_hdr_games_empty": "Пока пусто: игры появятся здесь после первого запуска.",
         "settings_hdr_last_seen": "Последний запуск: {date}",
         "settings_list_remove": "Убрать",
@@ -337,14 +337,14 @@ TRANSLATIONS = {
         "settings_media_players": "Treat media players (MPC, VLC, PotPlayer) as gaming mode",
         "settings_media_delay_label": "Delay before switching for media players (sec):",
         "settings_exclusions_group": "Custom exclusions",
-        "settings_exclusions_hint": "Programs in this list are not treated as games and do not trigger gaming mode. The window's process name can differ from the launched exe (e.g. Unreal Engine games) – picking from running programs is more reliable. Built-in exclusions (browsers, Explorer, etc.) still apply. Changes take effect after saving.",
+        "settings_exclusions_hint": "Programs in this list are not treated as games and do not trigger gaming mode. Add a program by choosing its exe file (for Unreal Engine games the right one is usually found automatically) or pick it from running programs. Built-in exclusions (browsers, Explorer, etc.) still apply. Changes take effect after saving.",
         "settings_exclusions_empty": 'The list is empty.',
         "settings_list_add": "Add",
         "settings_list_running": "Choose from running...",
         "settings_list_running_title": "Running programs",
         "settings_list_running_hint": "Programs with visible windows. Select one (double-click or the Add button) – the exact process name of the window will be added.",
         "settings_list_refresh": "Refresh",
-        "err_list_invalid": "Enter a name, e.g. game.exe",
+        "err_list_invalid": "Choose an .exe file",
         "err_list_duplicate": "Already in the list",
         "err_list_builtin": "This is a built-in exclusion",
         "settings_range_1_60": "(1-60)",
@@ -390,7 +390,7 @@ TRANSLATIONS = {
         "settings_hdr_auto": "Automatic HDR in games",
         "settings_hdr_auto_desc": "For games in the list below with HDR switched on, HDR is turned on when the game starts and turned off when the game is closed. If HDR was already on, the program leaves it alone. While HDR is on, monitor modes are not applied. HDR is switched on the monitor selected on the \"Monitor modes\" page.",
         "settings_hdr_games_title": "Recent games",
-        "settings_hdr_games_hint": 'The list fills itself when the program notices a game (a fullscreen or borderless window). You can also add a game by process name. Games with HDR on are shown at the top. The last 20 are kept. New games appear with HDR off, games added manually with HDR on. Changes take effect after saving.',
+        "settings_hdr_games_hint": 'The list fills itself when the program notices a game (a fullscreen or borderless window). You can also add a game by choosing its exe file. Games with HDR on are shown at the top. The last 20 are kept. New games appear with HDR off, games added manually with HDR on. Changes take effect after saving.',
         "settings_hdr_games_empty": "Nothing here yet: games appear after their first launch.",
         "settings_hdr_last_seen": "Last launch: {date}",
         "settings_list_remove": "Remove",
@@ -3301,7 +3301,8 @@ class ProgramListEditor:
     """Список программ в окне настроек: один вид и один способ добавления и для игр с авто-HDR, и для исключений.
 
     Строка списка: значок, имя процесса, подпись (необязательно), переключатель (если with_toggle) и «Убрать».
-    Под списком: поле ввода имени процесса, «Добавить» и «Выбрать из запущенных» (если pick_button). Строки с включённым
+    Под списком: кнопка «Добавить» с выбором exe (для Unreal берётся Shipping-файл) и, если
+    running_button, «Выбрать из запущенных». Строки с включённым
     переключателем показаны выше остальных – порядок обновляется при открытии окна или вкладки (resort), а не сразу
     после щелчка. Правки копятся в items и
     применяются кнопкой «Сохранить» окна настроек. Элемент списка – словарь {"name": имя процесса, "on": переключатель
@@ -3309,14 +3310,14 @@ class ProgramListEditor:
     """
 
     def __init__(self, window, pal, dark, update_scroll, page, items, *, hint, empty_text, with_toggle=False,
-                 describe=None, new_item=None, blocked=(), top_gap=0, pick_button=True):
+                 describe=None, new_item=None, blocked=(), top_gap=0, running_button=False):
         self.window, self.pal, self.dark, self.update_scroll = window, pal, dark, update_scroll
         self.items = [dict(item) for item in items]
         self.empty_text, self.with_toggle, self.describe = empty_text, with_toggle, describe
         self.new_item = new_item or (lambda name: {"name": name, "on": True} if with_toggle else {"name": name})
         self.blocked = {name.lower() for name in blocked}   # имена, которые добавить нельзя (встроенные исключения)
         self._icons = {}                                    # имя -> PhotoImage; ссылки держим здесь, иначе Tk удалит картинки
-        self._entry_var = tk.StringVar()
+        self._icon_labels = {}                              # имя -> подпись со значком в строке
 
         self.holder = page.holder()                         # всё вместе, чтобы блок можно было скрыть целиком
         if top_gap:
@@ -3331,13 +3332,9 @@ class ProgramListEditor:
         add_card = W11Card(self.holder, pal)
         add_card.pack(fill="x")
         add_row = add_card.add_row()
-        entry = ui_entry(add_row.left, pal, textvariable=self._entry_var, width=30)
-        entry.pack(side="left", ipady=5, padx=(0, 8))
-        _bind_clipboard_keys(entry)   # вставка и копирование при любой раскладке
-        entry.bind("<Return>", lambda event: self.add_from_entry())
-        W11Button(add_row.left, pal, t("settings_list_add"), self.add_from_entry).pack(side="left", padx=(0, 8))
-        if pick_button:
-            W11Button(add_row.left, pal, t("settings_list_running"), self.pick_running).pack(side="left")
+        W11Button(add_row.left, pal, t("settings_list_add"), self.pick_program).pack(side="left")
+        if running_button:
+            W11Button(add_row.left, pal, t("settings_list_running"), self.pick_running).pack(side="left", padx=(8, 0))
         ui_label(add_row.right, pal, "").pack()
         self._order = self._sorted_names()                  # порядок строк на экране
         self._render()
@@ -3353,7 +3350,7 @@ class ProgramListEditor:
         self.update_scroll()
 
     def add(self, text):
-        """Добавляет программу по имени процесса наверх списка. False (и уведомление), если имя неверное, уже есть
+        """Добавляет программу по имени exe наверх списка. False (и уведомление), если имя неверное, уже есть
         в списке или входит во встроенные исключения."""
         name = normalize_process_name(text)
         if not name:
@@ -3366,7 +3363,6 @@ class ProgramListEditor:
             show_notification(t("err_list_duplicate", name=name), error=True)
             return False
         self.items.insert(0, self.new_item(name))
-        self._entry_var.set("")
         if self._wraps:                 # добавляем одну строку наверх, остальные не трогаем
             self._add_item_row(self.items[0])
             self._order.insert(0, name)
@@ -3377,8 +3373,36 @@ class ProgramListEditor:
             self._render()              # был пустой список с подписью вместо строк
         return True
 
-    def add_from_entry(self):
-        self.add(self._entry_var.get())
+    def pick_program(self):
+        """Добавляет игру, выбранную в окне открытия файла. Берётся только имя exe, ничего не запускается."""
+        def ask(folder=None):
+            options = {"initialdir": folder} if folder else {}
+            return filedialog.askopenfilename(parent=self.window, title=t("settings_list_add"),
+                                              filetypes=[("EXE", "*.exe")], **options)
+        path = ask()
+        if not path:
+            return
+        chosen_path = path
+        launcher = None                  # запускатель Unreal, вместо которого берём настоящий exe
+        if not path.lower().endswith("-shipping.exe"):
+            chosen = normalize_process_name(os.path.basename(path))
+            found = hdr_auto.find_unreal_exe(path)
+            if found:
+                launcher = chosen
+            if len(found) == 1:
+                path = found[0]
+            elif found:                                    # вариантов несколько – не угадываем
+                path = ask(os.path.dirname(found[0]))
+        if path:
+            name = normalize_process_name(os.path.basename(path))
+            # значок – сначала от выбранного файла (у запускателя он обычно значок игры, а не движка), иначе от найденного
+            if name and game_icons.put(name, chosen_path, path):
+                self._icons.pop(name, None)
+                if name in self._icon_labels:                  # игра уже в списке – обновляем значок на месте
+                    self._icon_labels[name].configure(image=self._icon(name))
+            self.add(os.path.basename(path))
+            if launcher != name and launcher in self.names() and name in self.names():
+                self.remove(launcher)      # запускатель Unreal в списке не нужен: работает найденный exe
 
     def remove(self, name):
         self.items = [item for item in self.items if item["name"] != name]
@@ -3390,6 +3414,7 @@ class ProgramListEditor:
         if wrap is None:
             return
         wrap.destroy()
+        self._icon_labels.pop(name, None)
         self._order.remove(name)
         if self._order:
             self._card.reorder([self._wraps[n] for n in self._order])   # у новой верхней строки прячем черту
@@ -3407,7 +3432,7 @@ class ProgramListEditor:
             child.destroy()
         card = W11Card(self._list_holder, self.pal)
         card.pack(fill="x")
-        self._card, self._wraps = card, {}
+        self._card, self._wraps, self._icon_labels = card, {}, {}
         if not self.items:
             card.add_row(None, desc=self.empty_text)
         position = {name: n for n, name in enumerate(self._order)}
@@ -3422,8 +3447,9 @@ class ProgramListEditor:
         description = self.describe(item) if self.describe else None
         row = self._card.add_row(item["name"], desc=description or None)
         self._wraps[item["name"]] = row.left.master.master
-        tk.Label(row.left.master, image=self._icon(item["name"]), bg=pal["card"], bd=0).pack(
-            side="left", padx=(0, 12), before=row.left)
+        icon = self._icon_labels[item["name"]] = tk.Label(row.left.master, image=self._icon(item["name"]),
+                                                          bg=pal["card"], bd=0)
+        icon.pack(side="left", padx=(0, 12), before=row.left)
         if self.with_toggle:
             variable = tk.BooleanVar(value=bool(item.get("on")))
             variable.trace_add("write", lambda *a, it=item, v=variable: it.__setitem__("on", bool(v.get())))
@@ -4051,7 +4077,7 @@ def create_settings_window(start_page="general"):
         excl_editor = ProgramListEditor(
             window, pal, dark, update_scroll, page, [{"name": name} for name in custom_excluded_processes],
             hint=t("settings_exclusions_hint"), empty_text=t("settings_exclusions_empty"),
-            blocked=EXCLUDED_PROCESSES, top_gap=10)
+            blocked=EXCLUDED_PROCESSES, top_gap=10, running_button=True)
 
         def toggle_exclusions_block():
             excl_editor.set_visible(custom_excl_var.get())
@@ -4075,8 +4101,7 @@ def create_settings_window(start_page="general"):
             [{"name": g["name"], "on": bool(g["hdr"]), "last_seen": g.get("last_seen")} for g in hdr_auto.snapshot_games()],
             hint=t("settings_hdr_games_hint"), empty_text=t("settings_hdr_games_empty"), with_toggle=True,
             describe=lambda item: _hdr_last_seen_text(item.get("last_seen")) or None,
-            new_item=lambda name: {"name": name, "on": True, "last_seen": None}, blocked=EXCLUDED_PROCESSES,
-            pick_button=False)
+            new_item=lambda name: {"name": name, "on": True, "last_seen": None}, blocked=EXCLUDED_PROCESSES)
 
         # ---------- Режимы монитора ----------
         page = pages["modes"]
