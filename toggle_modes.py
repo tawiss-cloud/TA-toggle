@@ -176,7 +176,7 @@ TRANSLATIONS = {
         "settings_hdr_auto": "Автоматический HDR в играх",
         "settings_hdr_auto_desc": "Для игр из списка ниже с включённым переключателем HDR включается при запуске игры и выключается, когда игра закрыта. Если HDR уже был включён, программа его не трогает. Пока HDR включён, режимы монитора не применяются. HDR переключается на мониторе, выбранном на странице «Режимы монитора».",
         "settings_hdr_games_title": "Недавние игры",
-        "settings_hdr_games_hint": 'Список заполняется сам, когда программа замечает игру (полноэкранное или безрамочное окно). Игру можно добавить и вручную, указав её exe-файл. Игры с включённым HDR показаны вверху. Хранятся последние 20. Новые игры появляются с выключенным HDR, добавленные вручную с включённым. Изменения применяются после сохранения.',
+        "settings_hdr_games_hint": 'Список заполняется сам, когда программа замечает игру (полноэкранное или безрамочное окно). Игру можно добавить и вручную, указав её exe-файл. Игры с включённым HDR показаны вверху. Игры без HDR хранятся, пока в списке не больше 20 записей; с включённым HDR не удаляются. Новые игры появляются с выключенным HDR, добавленные вручную с включённым. Изменения применяются после сохранения.',
         "settings_hdr_games_empty": "Пока пусто: игры появятся здесь после первого запуска.",
         "settings_hdr_last_seen": "Последний запуск: {date}",
         "settings_list_remove": "Убрать",
@@ -390,7 +390,7 @@ TRANSLATIONS = {
         "settings_hdr_auto": "Automatic HDR in games",
         "settings_hdr_auto_desc": "For games in the list below with HDR switched on, HDR is turned on when the game starts and turned off when the game is closed. If HDR was already on, the program leaves it alone. While HDR is on, monitor modes are not applied. HDR is switched on the monitor selected on the \"Monitor modes\" page.",
         "settings_hdr_games_title": "Recent games",
-        "settings_hdr_games_hint": 'The list fills itself when the program notices a game (a fullscreen or borderless window). You can also add a game by choosing its exe file. Games with HDR on are shown at the top. The last 20 are kept. New games appear with HDR off, games added manually with HDR on. Changes take effect after saving.',
+        "settings_hdr_games_hint": 'The list fills itself when the program notices a game (a fullscreen or borderless window). You can also add a game by choosing its exe file. Games with HDR on are shown at the top. Games without HDR are kept while the list has at most 20 entries; games with HDR on are never removed. New games appear with HDR off, games added manually with HDR on. Changes take effect after saving.',
         "settings_hdr_games_empty": "Nothing here yet: games appear after their first launch.",
         "settings_hdr_last_seen": "Last launch: {date}",
         "settings_list_remove": "Remove",
@@ -1069,7 +1069,7 @@ custom_excluded_processes = []
 halo_verified_value = None  # значение Halo, уже сверенное с монитором (одинаковые уровни в обоих режимах)
 halo_readable = None  # умеет ли монитор отдавать текущий Halo (0x46): None – не проверяли, False – нет
 # Версия программы и репозиторий для проверки обновлений. При выпуске новой версии меняется только APP_VERSION.
-APP_VERSION = "1.6.1"
+APP_VERSION = "1.6.0"
 GITHUB_REPO = "tawiss-cloud/TA-toggle"
 legacy_migrated = False     # настройки уже перенесены из папки программы в AppData
 
