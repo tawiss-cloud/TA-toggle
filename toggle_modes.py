@@ -1069,7 +1069,7 @@ custom_excluded_processes = []
 halo_verified_value = None  # значение Halo, уже сверенное с монитором (одинаковые уровни в обоих режимах)
 halo_readable = None  # умеет ли монитор отдавать текущий Halo (0x46): None – не проверяли, False – нет
 # Версия программы и репозиторий для проверки обновлений. При выпуске новой версии меняется только APP_VERSION.
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.6.1"
 GITHUB_REPO = "tawiss-cloud/TA-toggle"
 legacy_migrated = False     # настройки уже перенесены из папки программы в AppData
 
