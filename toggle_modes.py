@@ -2,17 +2,12 @@ import ctypes
 import ctypes.wintypes
 import time
 from monitorcontrol import get_monitors
-import pystray
 from pystray import MenuItem as item, Menu
 from PIL import Image, ImageDraw
 import threading
 import tkinter as tk
 from tkinter import ttk, colorchooser
-from tkinter import font as tkfont
 import json
-import math
-import urllib.error
-import urllib.request
 import urllib.parse
 import subprocess
 import collections
@@ -23,16 +18,25 @@ import base64
 import queue
 import sys
 import webbrowser
-import winreg
 
 import hdr_auto
 import icon_cache
+import app_settings
+import autostart
 import tray_menu
+import ui_kit
+import updates
 import winapi_games
+from ui_kit import (UI_FONT, UI_FONT_SEMIBOLD, W11Button, W11Card, W11Icon, W11NavItem, W11Page, W11Slider, ui_bind_wheel,
+                    ui_combo, ui_entry, ui_label, ui_palette, ui_scrolled_page, ui_setup_ttk, ui_style_window, ui_toggle)
 
 # ===================== НАСТРОЙКИ =====================
-advanced_settings_enabled = False
-debug_enabled = False
+# Простые настройки (флаги, числа, выбор из списка) – в реестре app_settings.py: cfg.auto_switch_enabled и т.д.
+# Реестр создаётся первым: им пользуется log() (cfg.debug_enabled), а log() может вызваться с самого начала.
+cfg = app_settings.Settings()
+# Значения для настроек старой версии, где этих ключей не было (читают modes и custom_excluded_processes в момент загрузки):
+cfg.legacy["custom_exclusions_enabled"] = lambda: bool(custom_excluded_processes)   # список, который пользователь уже собрал, не отключаем
+cfg.legacy["halo_enabled"] = lambda: any(isinstance(m.get("halo"), int) for m in modes)   # Halo был включён, если задан хотя бы в одном режиме
 
 # Пути к настройкам и логу — от папки скрипта/исполняемого файла, а не от
 # текущей рабочей директории. Иначе при автозапуске с другой cwd настройки
@@ -93,41 +97,42 @@ TRANSLATIONS = {
         "dimming_high": "Высокий", "dimming_high_desc": "Максимальный уровень",
         "dimming_unknown": "Неизвестно",
         "notif_hdr_enabled": "⚠️ Включен HDR",
-        "notif_preset_set": "✅ Цветовой пресет {preset} установлен",
-        "notif_preset_not_supported": "❌ Пресет {preset} не поддерживается в HDR",
-        "notif_preset_may_not_work": "⚠️ Пресет {preset} может не работать в HDR",
+        "notif_preset_set": "✅ Установлен пресет {preset}",
+        "notif_preset_not_supported": "❌ Пресет {preset} недоступен в HDR",
+        "notif_preset_may_not_work": "⚠️ Пресет {preset}: может не работать",
         "notif_mode": "Режим: {mode}",
         "notif_hotkey": "Горячая клавиша: {hotkey}",
-        "notif_hotkey_fail": "❌ Не удалось зарегистрировать горячую клавишу",
-        "notif_hotkey_busy": "❌ {hotkey} занята или недоступна. Смените её в настройках.",
+        "notif_hotkey_fail": "❌ Горячая клавиша не назначена",
+        "notif_hotkey_busy": "❌ Клавиша {hotkey} занята",
         "notif_settings_saved": "Настройки сохранены",
-        "notif_error": "Ошибка: {error}",
+        "notif_error": "{error}",
         "notif_save_error": "Ошибка сохранения: {error}",
-        "notif_save_failed": "Не удалось сохранить настройки (действуют до перезапуска): {error}",
-        "notif_delay_field_error": "Ошибка в поле задержки: {error}",
-        "notif_restart_required": "Язык изменён. Перезапустите программу, чтобы применить изменения полностью.",
+        "notif_save_failed": "Не сохранено: {error}",
+        "notif_delay_field_error": "{error}",
+        "notif_restart_required": "Перезапустите для смены языка",
         "err_brightness_range": "Яркость должна быть от 0 до 100",
-        "err_select_dimming": "Выберите режим локального затемнения",
-        "err_preset_range": "Номер пресета должен быть от 0 до 255",
-        "err_icon_color": "Неверный цвет иконки. Формат: #RRGGBB (например, #63B03D)",
-        "err_delay_min": "Задержка должна быть не менее 1 секунды",
-        "err_delay_max": "Задержка не должна превышать 60 секунд",
+        "err_select_dimming": "Выберите режим затемнения",
+        "err_preset_range": "Номер пресета: от 0 до 255",
+        "err_icon_color": "Цвет иконки: формат #RRGGBB",
+        "err_delay_min": "Задержка: не менее 1 секунды",
+        "err_delay_max": "Задержка: не более 60 секунд",
         "settings_title": "Настройки",
         "settings_auto_switch": "Автоматическое переключение игровых режимов",
         "settings_autostart": "Запускать вместе с Windows",
-        "notif_autostart_error": "Не удалось изменить автозапуск: {error}",
+        "notif_autostart_error": "Автозапуск: {error}",
         "settings_media_players": "Включать медиаплееры (MPC, VLC, PotPlayer) в игровой режим",
         "settings_media_delay_label": "Задержка перед переключением для медиаплееров (сек):",
         "settings_exclusions_group": "Свои исключения",
         "settings_exclusions_hint": "Программы из этого списка не считаются играми и не включают игровой режим. Имя процесса окна может отличаться от запускаемого exe (например, у игр на Unreal Engine) – надёжнее выбирать из запущенных. Встроенные исключения (браузеры, Проводник и др.) остаются в силе. Изменения применяются после сохранения.",
-        "settings_exclusions_add": "Добавить",
-        "settings_exclusions_running": "Выбрать из запущенных",
-        "settings_exclusions_running_title": "Запущенные программы",
-        "settings_exclusions_running_hint": "Программы с видимыми окнами. Выберите нужную (двойной щелчок или кнопка «Добавить») – будет добавлено точное имя процесса окна.",
-        "settings_exclusions_refresh": "Обновить",
-        "settings_exclusions_remove": "Удалить выбранное",
-        "err_exclusion_invalid": "Введите имя процесса, например game.exe",
-        "err_exclusion_duplicate": "{name} уже есть в исключениях",
+        "settings_exclusions_empty": 'Список пуст.',
+        "settings_list_add": "Добавить",
+        "settings_list_running": "Выбрать из запущенных",
+        "settings_list_running_title": "Запущенные программы",
+        "settings_list_running_hint": "Программы с видимыми окнами. Выберите нужную (двойной щелчок или кнопка «Добавить») – будет добавлено точное имя процесса окна.",
+        "settings_list_refresh": "Обновить",
+        "err_list_invalid": "Введите имя, например game.exe",
+        "err_list_duplicate": "Уже есть в списке",
+        "err_list_builtin": "Это встроенное исключение",
         "settings_range_1_60": "(1-60)",
         "settings_standard_mode": "Стандартный режим (SDR)",
         "settings_gaming_mode": "Игровой режим (SDR)",
@@ -149,13 +154,13 @@ TRANSLATIONS = {
         "update_error": "Не удалось проверить обновления",
         "settings_auto_update": "Проверять обновления автоматически",
         "settings_auto_update_desc": "Раз в 14 дней. Если выйдет новая версия, появится уведомление при запуске и значок со ссылкой слева внизу в настройках.",
-        "notif_update_available": "Доступна новая версия {version}. Ссылка доступна в настройках.",
+        "notif_update_available": "Есть версия {version} (см. настройки)",
         "settings_nav_about": "О программе",
         "settings_reset_title": "Сброс настроек",
         "settings_reset_desc": "Вернуть все настройки программы к значениям по умолчанию.",
         "settings_reset_button": "Сбросить",
         "settings_reset_confirm": "Все настройки программы будут возвращены к значениям по умолчанию: режимы, Halo Control, горячая клавиша, исключения, тема, язык и автозапуск. Продолжить?",
-        "notif_settings_reset": "Настройки сброшены по умолчанию",
+        "notif_settings_reset": "Настройки сброшены",
         "settings_file_title": "Файл настроек",
         "settings_open_folder": "Открыть папку",
         "settings_nav_general": "Общие",
@@ -166,18 +171,18 @@ TRANSLATIONS = {
         "tray_game_hdr_excluded": "Авто-HDR для этой игры (она в исключениях)",
         "tray_game_exclude": "Добавить в исключения",
         "tray_game_unexclude": "Убрать из исключений",
-        "notif_game_excluded": "🚫 {name} добавлена в исключения",
-        "notif_game_unexcluded": "✅ {name} убрана из исключений",
+        "notif_game_excluded": "🚫 Добавлено в исключения",
+        "notif_game_unexcluded": "✅ Убрано из исключений",
         "settings_hdr_auto": "Автоматический HDR в играх",
         "settings_hdr_auto_desc": "Для игр из списка ниже с включённым переключателем HDR включается при запуске игры и выключается, когда игра закрыта. Если HDR уже был включён, программа его не трогает. Пока HDR включён, режимы монитора не применяются. HDR переключается на мониторе, выбранном на странице «Режимы монитора».",
         "settings_hdr_games_title": "Недавние игры",
-        "settings_hdr_games_hint": "Список заполняется сам, когда программа замечает игру (полноэкранное или безрамочное окно). Хранятся последние 20. Новые игры появляются с выключенным HDR. Изменения применяются после сохранения.",
+        "settings_hdr_games_hint": 'Список заполняется сам, когда программа замечает игру (полноэкранное или безрамочное окно). Игру можно добавить и вручную по имени процесса. Игры с включённым HDR показаны вверху. Хранятся последние 20. Новые игры появляются с выключенным HDR, добавленные вручную с включённым. Изменения применяются после сохранения.',
         "settings_hdr_games_empty": "Пока пусто: игры появятся здесь после первого запуска.",
         "settings_hdr_last_seen": "Последний запуск: {date}",
-        "settings_hdr_remove": "Убрать",
-        "notif_hdr_auto_on": "✅ HDR включён: {name}",
+        "settings_list_remove": "Убрать",
+        "notif_hdr_auto_on": "✅ HDR включён",
         "notif_hdr_auto_off": "✅ HDR выключен",
-        "notif_hdr_auto_failed": "❌ Не удалось включить HDR для {name}",
+        "notif_hdr_auto_failed": "❌ Не удалось включить HDR",
         "notif_hdr_auto_off_failed": "❌ Не удалось выключить HDR",
         "console_hdr_auto": "Авто-HDR для игр: {state}",
         "settings_nav_modes": "Режимы монитора",
@@ -306,41 +311,42 @@ TRANSLATIONS = {
         "dimming_high": "High", "dimming_high_desc": "Maximum level",
         "dimming_unknown": "Unknown",
         "notif_hdr_enabled": "⚠️ HDR is enabled",
-        "notif_preset_set": "✅ Color preset {preset} applied",
-        "notif_preset_not_supported": "❌ Preset {preset} is not supported in HDR",
-        "notif_preset_may_not_work": "⚠️ Preset {preset} may not work in HDR",
+        "notif_preset_set": "✅ Preset {preset} applied",
+        "notif_preset_not_supported": "❌ Preset {preset} unsupported in HDR",
+        "notif_preset_may_not_work": "⚠️ Preset {preset} may not work",
         "notif_mode": "Mode: {mode}",
         "notif_hotkey": "Hotkey: {hotkey}",
         "notif_hotkey_fail": "❌ Failed to register hotkey",
-        "notif_hotkey_busy": "❌ {hotkey} is busy or unavailable. Change it in Settings.",
+        "notif_hotkey_busy": "❌ {hotkey} is unavailable",
         "notif_settings_saved": "Settings saved",
-        "notif_error": "Error: {error}",
+        "notif_error": "{error}",
         "notif_save_error": "Save error: {error}",
-        "notif_save_failed": "Could not save settings (active until restart): {error}",
-        "notif_delay_field_error": "Error in delay field: {error}",
-        "notif_restart_required": "Language changed. Restart the program to fully apply the change.",
+        "notif_save_failed": "Not saved: {error}",
+        "notif_delay_field_error": "{error}",
+        "notif_restart_required": "Restart to apply the language",
         "err_brightness_range": "Brightness must be between 0 and 100",
-        "err_select_dimming": "Please select a local dimming mode",
-        "err_preset_range": "Preset number must be between 0 and 255",
-        "err_icon_color": "Invalid icon color. Use #RRGGBB format (e.g. #63B03D)",
-        "err_delay_min": "Delay must be at least 1 second",
-        "err_delay_max": "Delay must not exceed 60 seconds",
+        "err_select_dimming": "Select a local dimming mode",
+        "err_preset_range": "Preset number: 0 to 255",
+        "err_icon_color": "Icon color format: #RRGGBB",
+        "err_delay_min": "Delay: at least 1 second",
+        "err_delay_max": "Delay: at most 60 seconds",
         "settings_title": "Settings",
         "settings_auto_switch": "Automatic game mode switching",
         "settings_autostart": "Start with Windows",
-        "notif_autostart_error": "Could not change autostart: {error}",
+        "notif_autostart_error": "Autostart: {error}",
         "settings_media_players": "Treat media players (MPC, VLC, PotPlayer) as gaming mode",
         "settings_media_delay_label": "Delay before switching for media players (sec):",
         "settings_exclusions_group": "Custom exclusions",
         "settings_exclusions_hint": "Programs in this list are not treated as games and do not trigger gaming mode. The window's process name can differ from the launched exe (e.g. Unreal Engine games) – picking from running programs is more reliable. Built-in exclusions (browsers, Explorer, etc.) still apply. Changes take effect after saving.",
-        "settings_exclusions_add": "Add",
-        "settings_exclusions_running": "Choose from running...",
-        "settings_exclusions_running_title": "Running programs",
-        "settings_exclusions_running_hint": "Programs with visible windows. Select one (double-click or the Add button) – the exact process name of the window will be added.",
-        "settings_exclusions_refresh": "Refresh",
-        "settings_exclusions_remove": "Remove selected",
-        "err_exclusion_invalid": "Enter a process name, e.g. game.exe",
-        "err_exclusion_duplicate": "{name} is already excluded",
+        "settings_exclusions_empty": 'The list is empty.',
+        "settings_list_add": "Add",
+        "settings_list_running": "Choose from running...",
+        "settings_list_running_title": "Running programs",
+        "settings_list_running_hint": "Programs with visible windows. Select one (double-click or the Add button) – the exact process name of the window will be added.",
+        "settings_list_refresh": "Refresh",
+        "err_list_invalid": "Enter a name, e.g. game.exe",
+        "err_list_duplicate": "Already in the list",
+        "err_list_builtin": "This is a built-in exclusion",
         "settings_range_1_60": "(1-60)",
         "settings_standard_mode": "Standard mode (SDR)",
         "settings_gaming_mode": "Gaming mode (SDR)",
@@ -362,13 +368,13 @@ TRANSLATIONS = {
         "update_error": "Could not check for updates",
         "settings_auto_update": "Check for updates automatically",
         "settings_auto_update_desc": "Every 14 days. If a new version is released, you get a notification at startup and an icon with a link at the bottom left of Settings.",
-        "notif_update_available": "A new version {version} is available. The link is available in Settings.",
+        "notif_update_available": "Version {version} is out (see Settings)",
         "settings_nav_about": "About",
         "settings_reset_title": "Reset settings",
         "settings_reset_desc": "Restore all program settings to their defaults.",
         "settings_reset_button": "Reset",
         "settings_reset_confirm": "All program settings will be restored to their defaults: modes, Halo Control, hotkey, exclusions, theme, language and autostart. Continue?",
-        "notif_settings_reset": "Settings reset to defaults",
+        "notif_settings_reset": "Settings reset",
         "settings_file_title": "Settings file",
         "settings_open_folder": "Open folder",
         "settings_nav_general": "General",
@@ -379,18 +385,18 @@ TRANSLATIONS = {
         "tray_game_hdr_excluded": "Auto HDR for this game (it is excluded)",
         "tray_game_exclude": "Add to exclusions",
         "tray_game_unexclude": "Remove from exclusions",
-        "notif_game_excluded": "🚫 {name} added to exclusions",
-        "notif_game_unexcluded": "✅ {name} removed from exclusions",
+        "notif_game_excluded": "🚫 Added to exclusions",
+        "notif_game_unexcluded": "✅ Removed from exclusions",
         "settings_hdr_auto": "Automatic HDR in games",
         "settings_hdr_auto_desc": "For games in the list below with HDR switched on, HDR is turned on when the game starts and turned off when the game is closed. If HDR was already on, the program leaves it alone. While HDR is on, monitor modes are not applied. HDR is switched on the monitor selected on the \"Monitor modes\" page.",
         "settings_hdr_games_title": "Recent games",
-        "settings_hdr_games_hint": "The list fills itself when the program notices a game (a fullscreen or borderless window). The last 20 are kept. New games appear with HDR off. Changes take effect after saving.",
+        "settings_hdr_games_hint": 'The list fills itself when the program notices a game (a fullscreen or borderless window). You can also add a game by process name. Games with HDR on are shown at the top. The last 20 are kept. New games appear with HDR off, games added manually with HDR on. Changes take effect after saving.',
         "settings_hdr_games_empty": "Nothing here yet: games appear after their first launch.",
         "settings_hdr_last_seen": "Last launch: {date}",
-        "settings_hdr_remove": "Remove",
-        "notif_hdr_auto_on": "✅ HDR turned on: {name}",
+        "settings_list_remove": "Remove",
+        "notif_hdr_auto_on": "✅ HDR turned on",
         "notif_hdr_auto_off": "✅ HDR turned off",
-        "notif_hdr_auto_failed": "❌ Could not turn HDR on for {name}",
+        "notif_hdr_auto_failed": "❌ Could not turn HDR on",
         "notif_hdr_auto_off_failed": "❌ Could not turn HDR off",
         "console_hdr_auto": "Auto HDR for games: {state}",
         "settings_nav_modes": "Monitor modes",
@@ -948,22 +954,10 @@ DEFAULT_ICON_COLORS = ["#FFFFFF", "#63B03D"]
 # менялся вручную, и подставляем новый (иначе смена умолчания не дошла бы до уже сохранённых настроек).
 LEGACY_GAMING_ICON_COLOR = "#4CAF50"
 icon_colors = list(DEFAULT_ICON_COLORS)
-# False (по умолчанию) – цвет иконки не зависит от режима (всегда белый центр), поля цвета в
-# настройках скрыты. True – центр иконки меняет цвет вместе с режимом.
-icon_color_enabled = False
-
-# Стиль всплывающего окна: "win10" – прямые углы (как раньше), "win11" – скруглённые углы,
-# "off" – не показывать (ошибку сохранения настроек показываем всегда). Хранится в настройках.
-NOTIFICATION_STYLES = ("win10", "win11", "off")
-notification_style = "win10"
-
 hdr_settings = {
     "auto_set_preset": False,
     "preset_number": 5
 }
-auto_switch_enabled = True
-media_players_enabled = True
-media_delay_seconds = 2
 
 tk_queue = queue.Queue()
 # Сериализует обмен с монитором по DDC/CI (I2C не рассчитан на параллельный доступ).
@@ -1047,7 +1041,11 @@ last_tray_process_name = None
 
 MEDIA_PLAYER_PROCESSES = [
     "mpc-hc.exe", "mpc-be.exe", "mpc-hc64.exe", "mpc-be64.exe",
-    "vlc.exe", "potplayer.exe", "kmplayer.exe", "mediaplayerclassic.exe"
+    "mplayerc.exe", "mplayerc64.exe", "mediaplayerclassic.exe", "vlc.exe",
+    "potplayer.exe", "potplayer64.exe", "potplayermini.exe", "potplayermini64.exe",
+    "kmplayer.exe", "kmplayer64.exe", "gom.exe", "gom64.exe", "mpv.exe", "mpvnet.exe",
+    "wmplayer.exe", "Microsoft.Media.Player.exe", "Video.UI.exe",
+    "kodi.exe", "plex.exe", "Plex HTPC.exe", "JellyfinMediaPlayer.exe", "stremio.exe"
 ]
 _MEDIA_PLAYER_NAMES = {m.lower() for m in MEDIA_PLAYER_PROCESSES}
 
@@ -1068,20 +1066,12 @@ EXCLUDED_PROCESSES = [
 
 # Исключения, добавленные пользователем (имена exe в нижнем регистре); хранятся в настройках.
 custom_excluded_processes = []
-custom_exclusions_enabled = False  # по умолчанию выключено: список не действует, блок настроек скрыт
-halo_enabled = False  # Halo Control: общий переключатель для обоих режимов
 halo_verified_value = None  # значение Halo, уже сверенное с монитором (одинаковые уровни в обоих режимах)
 halo_readable = None  # умеет ли монитор отдавать текущий Halo (0x46): None – не проверяли, False – нет
-ui_theme = "dark"  # тема окон: dark (по умолчанию) / light / system
 # Версия программы и репозиторий для проверки обновлений. При выпуске новой версии меняется только APP_VERSION.
 APP_VERSION = "1.6.0"
 GITHUB_REPO = "tawiss-cloud/TA-toggle"
-UPDATE_CHECK_INTERVAL = 14 * 24 * 3600  # автоматическая проверка – раз в 14 дней
-auto_update_check = False   # автоматическая проверка обновлений (по умолчанию выключена)
-last_update_check = 0.0     # время последней проверки (unix-секунды)
-update_info = None          # {"version": ..., "url": ...} – найденная новая версия, пока она новее установленной
 legacy_migrated = False     # настройки уже перенесены из папки программы в AppData
-autostart_target = ""       # «программа|аргументы», для которых создан ярлык автозапуска (видно, что exe переименовали или перенесли)
 
 # Последние позиции окон ("settings"): {"x": int, "y": int}; хранятся в настройках.
 window_positions = {}
@@ -1101,7 +1091,7 @@ def is_excluded_process(process_name, include_custom=True):
     """Исключён ли процесс. include_custom=False – учитываются только встроенные исключения (браузеры, Проводник…)."""
     name = process_name.lower()
     return (name in [p.lower() for p in EXCLUDED_PROCESSES]
-            or (include_custom and custom_exclusions_enabled and name in custom_excluded_processes))
+            or (include_custom and cfg.custom_exclusions_enabled and name in custom_excluded_processes))
 
 def _win32_window_origin(win):
     """Реальная позиция окна от самой Windows (GetWindowRect внешней рамки) или None.
@@ -1169,7 +1159,7 @@ def _remember_window_position_unlocked(key, win):
         log(f"Ошибка сохранения позиции окна: {e}")
 
 def is_debug_active():
-    return advanced_settings_enabled and debug_enabled
+    return cfg.advanced_settings_enabled and cfg.debug_enabled
 
 # Журнал работы всегда копится в памяти (сколько-то первых записей – запуск программы – и последние записи),
 # чтобы его можно было приложить к отчёту о проблеме и при выключенном debug. В файл и в консоль пишет
@@ -1300,10 +1290,10 @@ def _sanitize_modes(raw):
 
 def load_settings():
     _migrate_legacy_settings()
-    global modes, auto_switch_enabled, media_players_enabled, media_delay_seconds
-    global HOTKEY_MODIFIERS, HOTKEY_VK, current_language, advanced_settings_enabled, debug_enabled
-    global notification_style, icon_color_enabled, monitor_device_path, monitor_manual, custom_exclusions_enabled, halo_enabled, ui_theme
-    global auto_update_check, last_update_check, update_info, legacy_migrated, autostart_target
+    global modes
+    global HOTKEY_MODIFIERS, HOTKEY_VK, current_language
+    global monitor_device_path, monitor_manual
+    global legacy_migrated
     language_loaded = False
     modes_loaded = False
     try:
@@ -1329,57 +1319,25 @@ def load_settings():
                                       for c, d in zip(data['icon_colors'], DEFAULT_ICON_COLORS)]
                     if icon_colors[1] == LEGACY_GAMING_ICON_COLOR:
                         icon_colors[1] = DEFAULT_ICON_COLORS[1]
-                if isinstance(data.get('icon_color_enabled'), bool):
-                    icon_color_enabled = data['icon_color_enabled']
-                if data.get('notification_style') in NOTIFICATION_STYLES:
-                    notification_style = data['notification_style']
                 if isinstance(data.get('monitor_device_path'), str) and data['monitor_device_path']:
                     monitor_device_path = data['monitor_device_path']
                 monitor_manual = bool(data.get('monitor_manual') is True and monitor_device_path)
-                if isinstance(data.get('auto_switch_enabled'), bool):
-                    auto_switch_enabled = data['auto_switch_enabled']
-                if isinstance(data.get('media_players_enabled'), bool):
-                    media_players_enabled = data['media_players_enabled']
-                md = data.get('media_delay_seconds')
-                if isinstance(md, int) and not isinstance(md, bool) and 1 <= md <= 60:
-                    media_delay_seconds = md
                 if isinstance(data.get('custom_excluded_processes'), list):
                     names = (normalize_process_name(x) for x in data['custom_excluded_processes'])
                     custom_excluded_processes[:] = list(dict.fromkeys(n for n in names if n))
-                # Нет сохранённого флага (настройки старой версии): список, который пользователь уже собрал, не отключаем.
-                if isinstance(data.get('custom_exclusions_enabled'), bool):
-                    custom_exclusions_enabled = data['custom_exclusions_enabled']
-                else:
-                    custom_exclusions_enabled = bool(custom_excluded_processes)
-                if isinstance(data.get('halo_enabled'), bool):
-                    halo_enabled = data['halo_enabled']
-                else:  # настройки старой версии: Halo был включён, если задан хотя бы в одном режиме
-                    halo_enabled = any(isinstance(m.get('halo'), int) for m in modes)
-                if data.get('ui_theme') in ('dark', 'light', 'system'):
-                    ui_theme = data['ui_theme']
+                # Простые настройки; для ключей, которых нет в файле старой версии, берутся запасные значения (cfg.legacy),
+                # поэтому режимы и список исключений должны быть загружены выше.
+                cfg.load(data)
                 hdr_auto.load_settings(data)
                 legacy_migrated = bool(data.get('migrated_from_legacy', False))
-                if isinstance(data.get('autostart_target'), str):
-                    autostart_target = data['autostart_target']
-                auto_update_check = bool(data.get('auto_update_check', False))
-                if isinstance(data.get('last_update_check'), (int, float)):
-                    last_update_check = float(data['last_update_check'])
-                info = data.get('update_info')
-                if (isinstance(info, dict) and isinstance(info.get('version'), str)
-                        and isinstance(info.get('url'), str) and _version_newer(info['version'], APP_VERSION)):
-                    update_info = {'version': info['version'], 'url': info['url']}
-                else:
-                    update_info = None
+                autostart.load_settings(data)
+                updates.load_settings(data)
                 if isinstance(data.get('window_positions'), dict):
                     for key in ("settings",):
                         pos = data['window_positions'].get(key)
                         if (isinstance(pos, dict) and isinstance(pos.get('x'), int)
                                 and isinstance(pos.get('y'), int)):
                             window_positions[key] = {"x": pos['x'], "y": pos['y']}
-                if isinstance(data.get('advanced_settings_enabled'), bool):
-                    advanced_settings_enabled = data['advanced_settings_enabled']
-                if isinstance(data.get('debug_enabled'), bool):
-                    debug_enabled = data['debug_enabled']
                 if 'hotkey_modifiers' in data and 'hotkey_vk' in data:
                     mod_val = data['hotkey_modifiers']
                     vk_val = data['hotkey_vk']
@@ -1441,27 +1399,16 @@ def _save_settings_unlocked():
             'language': current_language,
             'modes': modes,
             'hdr_settings': hdr_settings,
+            **cfg.dump(),
             'icon_colors': list(icon_colors),
-            'icon_color_enabled': icon_color_enabled,
-            'notification_style': notification_style,
             'monitor_device_path': monitor_device_path,
             'monitor_manual': monitor_manual,
-            'auto_switch_enabled': auto_switch_enabled,
-            'media_players_enabled': media_players_enabled,
-            'media_delay_seconds': media_delay_seconds,
-            'custom_exclusions_enabled': custom_exclusions_enabled,
-            'halo_enabled': halo_enabled,
             **hdr_auto.settings_data(),
-            'ui_theme': ui_theme,
             'migrated_from_legacy': legacy_migrated,
-            'autostart_target': autostart_target,
-            'auto_update_check': auto_update_check,
-            'last_update_check': last_update_check,
-            'update_info': update_info,
+            **autostart.settings_data(),
+            **updates.settings_data(),
             'custom_excluded_processes': list(custom_excluded_processes),
             'window_positions': window_positions,
-            'advanced_settings_enabled': advanced_settings_enabled,
-            'debug_enabled': debug_enabled,
             'hotkey_modifiers': HOTKEY_MODIFIERS,
             'hotkey_vk': HOTKEY_VK
         }
@@ -1474,263 +1421,7 @@ def _save_settings_unlocked():
         log(f"Ошибка сохранения: {e}")
         return False
 
-# ===================== ПРОВЕРКА ОБНОВЛЕНИЙ =====================
-def _parse_version(text):
-    m = re.search(r"\d+(?:\.\d+)+", text or "")
-    return tuple(int(x) for x in m.group(0).split(".")) if m else None
-
-def _version_newer(candidate, current):
-    a, b = _parse_version(candidate), _parse_version(current)
-    if not a or not b:
-        return False
-    n = max(len(a), len(b))
-    return a + (0,) * (n - len(a)) > b + (0,) * (n - len(b))
-
-def _github_get(path):
-    req = urllib.request.Request(f"https://api.github.com/repos/{GITHUB_REPO}{path}",
-                                 headers={"User-Agent": f"TA-toggle/{APP_VERSION}",
-                                          "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=8) as resp:
-        return json.load(resp)
-
-def fetch_latest_version():
-    """(версия, ссылка на страницу версии) самой свежей версии на GitHub; None, если версий там нет.
-    Сначала смотрим опубликованные релизы, а если их нет – теги репозитория."""
-    try:
-        data = _github_get("/releases/latest")
-        version = _parse_version(data.get("tag_name", ""))
-        if version:
-            url = data.get("html_url") or f"https://github.com/{GITHUB_REPO}/releases/tag/{data.get('tag_name')}"
-            return ".".join(str(x) for x in version), url
-    except urllib.error.HTTPError as e:
-        if e.code != 404:
-            raise
-    best = None
-    for tag in _github_get("/tags?per_page=50"):
-        name = tag.get("name", "")
-        if _parse_version(name) and (best is None or _version_newer(name, best)):
-            best = name
-    if best is None:
-        return None
-    return ".".join(str(x) for x in _parse_version(best)), f"https://github.com/{GITHUB_REPO}/releases/tag/{best}"
-
-def check_for_update():
-    """Сравнивает установленную версию с последней на GitHub и запоминает результат в настройках.
-    Возвращает ("available", версия, ссылка), ("latest",) или ("error", текст)."""
-    global last_update_check, update_info
-    try:
-        found = fetch_latest_version()
-    except Exception as e:
-        log(f"Проверка обновлений не удалась: {e}")
-        return ("error", str(e))
-    last_update_check = time.time()
-    if found is None:   # в репозитории пока нет ни релизов, ни тегов – новее установленной ничего нет
-        update_info = None
-        save_settings()
-        return ("latest",)
-    version, url = found
-    if _version_newer(version, APP_VERSION):
-        update_info = {"version": version, "url": url}
-        save_settings()
-        return ("available", version, url)
-    update_info = None
-    save_settings()
-    return ("latest",)
-
-def check_update_and_notify():
-    """Проверка обновлений с всплывающим уведомлением, если найдена новая версия (для автопроверки)."""
-    result = check_for_update()
-    if result[0] == "available":
-        show_notification(t("notif_update_available", version=result[1]))
-    return result
-
-def maybe_auto_check_update():
-    """Автопроверка при запуске: если включена и с прошлой проверки прошло 14 дней. Нашли новую версию – уведомление."""
-    if not auto_update_check:
-        return
-    elapsed = time.time() - last_update_check
-    if 0 <= elapsed < UPDATE_CHECK_INTERVAL:
-        return
-    check_update_and_notify()
-
-# ===================== АВТОЗАПУСК С WINDOWS =====================
-# Автозапуск – ярлык в папке автозагрузки пользователя (shell:startup): права администратора не нужны.
-# Ярлык создаётся напрямую через COM (IShellLinkW) – без PowerShell и сторонних модулей.
-# Источник истины – сама папка автозагрузки: файл можно удалить вручную или отключить в
-# «Диспетчере задач → Автозагрузка».
-AUTOSTART_LINK_NAME = "TA-toggle.lnk"
-# Ярлык прежних версий: учитываем его и при сохранении заменяем новым (иначе программа стартовала бы дважды).
-LEGACY_AUTOSTART_LINK_NAME = "Monitor Mode Switcher.lnk"
-# Сюда «Диспетчер задач» записывает включение/выключение элементов папки автозагрузки.
-_STARTUP_APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder"
-
-_CLSID_SHELL_LINK = "{00021401-0000-0000-C000-000000000046}"
-_IID_ISHELLLINK_W = "{000214F9-0000-0000-C000-000000000046}"
-_IID_IPERSIST_FILE = "{0000010B-0000-0000-C000-000000000046}"
-_CLSCTX_INPROC_SERVER = 1
-
-class _GUID(ctypes.Structure):
-    _fields_ = [("Data1", ctypes.wintypes.DWORD), ("Data2", ctypes.wintypes.WORD),
-                ("Data3", ctypes.wintypes.WORD), ("Data4", ctypes.c_ubyte * 8)]
-
-_ole32 = ctypes.WinDLL("ole32", use_last_error=True)
-_ole32.CoInitialize.argtypes = [ctypes.c_void_p]
-_ole32.CoInitialize.restype = ctypes.c_long
-_ole32.CoUninitialize.argtypes = []
-_ole32.CoUninitialize.restype = None
-_ole32.CLSIDFromString.argtypes = [ctypes.wintypes.LPCWSTR, ctypes.c_void_p]
-_ole32.CLSIDFromString.restype = ctypes.c_long
-_ole32.CoCreateInstance.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.wintypes.DWORD,
-                                    ctypes.c_void_p, ctypes.c_void_p]
-_ole32.CoCreateInstance.restype = ctypes.c_long
-
-def _guid(text):
-    g = _GUID()
-    hr = _ole32.CLSIDFromString(text, ctypes.byref(g))
-    if hr != 0:
-        raise OSError(f"CLSIDFromString: 0x{hr & 0xFFFFFFFF:08X}")
-    return g
-
-def _com_method(ptr, index, *argtypes):
-    """Метод COM-интерфейса по номеру в таблице виртуальных методов. Ошибочный HRESULT -> OSError."""
-    vtbl = ctypes.cast(ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
-    proto = ctypes.WINFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p, *argtypes)
-    func = proto(vtbl[index])
-    return lambda *args: func(ptr, *args)
-
-def _com_release(ptr):
-    if not ptr.value:
-        return
-    vtbl = ctypes.cast(ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
-    ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtbl[2])(ptr)
-
-def _create_shortcut(link_path, target, arguments, working_dir, description):
-    init_hr = _ole32.CoInitialize(None)
-    need_uninit = init_hr in (0, 1)   # S_OK / S_FALSE; иначе (например, другая модель потоков) не трогаем
-    shell_link = ctypes.c_void_p()
-    persist_file = ctypes.c_void_p()
-    try:
-        hr = _ole32.CoCreateInstance(ctypes.byref(_guid(_CLSID_SHELL_LINK)), None, _CLSCTX_INPROC_SERVER,
-                                     ctypes.byref(_guid(_IID_ISHELLLINK_W)), ctypes.byref(shell_link))
-        if hr != 0:
-            raise OSError(f"CoCreateInstance: 0x{hr & 0xFFFFFFFF:08X}")
-        _com_method(shell_link, 20, ctypes.wintypes.LPCWSTR)(target)        # SetPath
-        _com_method(shell_link, 11, ctypes.wintypes.LPCWSTR)(arguments)     # SetArguments
-        _com_method(shell_link, 9, ctypes.wintypes.LPCWSTR)(working_dir)    # SetWorkingDirectory
-        _com_method(shell_link, 7, ctypes.wintypes.LPCWSTR)(description)    # SetDescription
-        _com_method(shell_link, 0, ctypes.c_void_p, ctypes.c_void_p)(       # QueryInterface(IPersistFile)
-            ctypes.byref(_guid(_IID_IPERSIST_FILE)), ctypes.byref(persist_file))
-        _com_method(persist_file, 6, ctypes.wintypes.LPCWSTR, ctypes.wintypes.BOOL)(link_path, True)  # Save
-    finally:
-        _com_release(persist_file)
-        _com_release(shell_link)
-        if need_uninit:
-            _ole32.CoUninitialize()
-
-def _autostart_link_path(name=AUTOSTART_LINK_NAME):
-    startup = os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows",
-                           "Start Menu", "Programs", "Startup")
-    return os.path.join(startup, name)
-
-def _autostart_target():
-    """(программа, аргументы): для exe – он сам, для скрипта – pythonw.exe (без консольного окна) + путь к скрипту."""
-    if getattr(sys, 'frozen', False):
-        return sys.executable, ""
-    interpreter = sys.executable
-    pythonw = os.path.join(os.path.dirname(interpreter), "pythonw.exe")
-    if os.path.basename(interpreter).lower() == "python.exe" and os.path.exists(pythonw):
-        interpreter = pythonw
-    return interpreter, f'"{os.path.abspath(__file__)}"'
-
-def _delete_reg_value(key_path, value_name):
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
-            winreg.DeleteValue(key, value_name)
-    except FileNotFoundError:
-        pass   # ключа или значения и так нет
-
-def _startup_approved_disabled(name=AUTOSTART_LINK_NAME):
-    """True, если ярлык отключён в «Диспетчере задач → Автозагрузка» (первый байт значения нечётный)."""
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _STARTUP_APPROVED_KEY, 0, winreg.KEY_READ) as key:
-            data, _ = winreg.QueryValueEx(key, name)
-        return bool(data) and (data[0] & 1) == 1
-    except OSError:
-        return False
-
-def _remove_autostart_link(name):
-    try:
-        os.remove(_autostart_link_path(name))
-    except FileNotFoundError:
-        pass
-    _delete_reg_value(_STARTUP_APPROVED_KEY, name)
-
-def is_autostart_enabled():
-    try:
-        for name in (AUTOSTART_LINK_NAME, LEGACY_AUTOSTART_LINK_NAME):
-            if os.path.exists(_autostart_link_path(name)):
-                return not _startup_approved_disabled(name)
-        return False
-    except Exception as e:
-        log(f"Ошибка проверки автозапуска: {e}")
-        return False
-
-def set_autostart(enabled):
-    """Включает/выключает автозапуск. Возвращает (успех, текст_ошибки).
-    При включении ярлык всегда пересоздаётся с текущим путём – так автозапуск не указывает на
-    старый файл, если программу переименовали или перенесли. Ярлык прежней версии удаляется."""
-    global autostart_target
-    try:
-        if enabled:
-            link_path = _autostart_link_path()
-            target, arguments = _autostart_target()
-            os.makedirs(os.path.dirname(link_path), exist_ok=True)
-            _create_shortcut(link_path, target, arguments, _APP_DIR, "TA-toggle")
-            log(f"Автозапуск включён: {link_path} -> {target} {arguments}".rstrip())
-            _delete_reg_value(_STARTUP_APPROVED_KEY, AUTOSTART_LINK_NAME)   # снимаем «отключено в диспетчере задач»
-            _remove_autostart_link(LEGACY_AUTOSTART_LINK_NAME)
-            autostart_target = f"{target}|{arguments}"
-        else:
-            _remove_autostart_link(AUTOSTART_LINK_NAME)
-            _remove_autostart_link(LEGACY_AUTOSTART_LINK_NAME)
-            autostart_target = ""
-            log("Автозапуск выключен")
-        return True, ""
-    except Exception as e:
-        log(f"Ошибка изменения автозапуска: {e}")
-        return False, str(e)
-
-def migrate_legacy_autostart():
-    """Прежняя версия создавала ярлык «Monitor Mode Switcher». Если автозапуск у пользователя был включён –
-    заменяем его ярлыком TA-toggle; если был отключён в диспетчере задач – просто убираем прежний ярлык."""
-    try:
-        legacy = _autostart_link_path(LEGACY_AUTOSTART_LINK_NAME)
-        if not os.path.exists(legacy):
-            return
-        if os.path.exists(_autostart_link_path()) or _startup_approved_disabled(LEGACY_AUTOSTART_LINK_NAME):
-            _remove_autostart_link(LEGACY_AUTOSTART_LINK_NAME)
-        else:
-            if set_autostart(True)[0]:
-                save_settings()
-    except Exception as e:
-        log(f"Ошибка переноса прежнего автозапуска: {e}")
-
-def refresh_autostart_link():
-    """При запуске: автозапуск включён, но ярлык создан для другого пути (exe переименовали или перенесли) –
-    пересоздаём его, иначе переключатель в настройках показывал бы «Вкл», а программа не стартовала бы.
-    Ярлык, отключённый в диспетчере задач или удалённый вручную, не трогаем (is_autostart_enabled() = False).
-    Пока путь тот же, ярлык не перезаписывается."""
-    try:
-        if not is_autostart_enabled():
-            return
-        target, arguments = _autostart_target()
-        if autostart_target == f"{target}|{arguments}":
-            return
-        log("Автозапуск: путь программы изменился – ярлык пересоздаётся")
-        if set_autostart(True)[0]:
-            save_settings()
-    except Exception as e:
-        log(f"Ошибка обновления ярлыка автозапуска: {e}")
+# Проверка обновлений – в updates.py, автозапуск с Windows – в autostart.py.
 
 # Индекс монитора в get_monitors() не постоянен: он меняется при подключении или отключении других мониторов,
 # после выхода из сна, сброса драйвера. Поэтому индекс сверяется с сохранённым device path, а если монитор не найден
@@ -1821,7 +1512,7 @@ def _is_media_player_name(name):
     return bool(name) and name.lower() in _MEDIA_PLAYER_NAMES
 
 def _is_media_player_window(hwnd):
-    if not hwnd or not media_players_enabled:
+    if not hwnd or not cfg.media_players_enabled:
         return False
     try:
         name = get_process_name(hwnd)
@@ -1832,7 +1523,7 @@ def _is_media_player_window(hwnd):
 def media_player_window_open():
     """True, если открыто окно медиаплеера (в фокусе или нет). Нужно для ручного переключения: плеер может
     включать HDR в обход Windows, и это видно только по яркости, а не по системному режиму цвета."""
-    if not media_players_enabled:
+    if not cfg.media_players_enabled:
         return False
     try:
         return any(_is_media_player_name(name) for name, _ in list_windowed_processes())
@@ -1999,12 +1690,21 @@ def _round_notification_corners(win, width, height):
         region = gdi32.CreateRoundRectRgn(0, 0, width + 1, height + 1, 16, 16)
         user32.SetWindowRgn(ctypes.c_void_p(hwnd), ctypes.c_void_p(region), True)
 
+def short_error(error):
+    """Причина системной ошибки для уведомления в одну строку: без кода и пути, не длиннее 40 знаков.
+    Полный текст остаётся в логе."""
+    text = " ".join(str(error).split())
+    if text.startswith("[") and "]" in text:      # "[Errno 13] ..." / "[WinError 5] ..."
+        text = text.split("]", 1)[1].strip()
+    text = text.split(": '")[0] or type(error).__name__
+    return text if len(text) <= 40 else text[:39].rstrip() + "…"
+
 def show_notification(message, error=False):
     # "off" – уведомления выключены. Ошибку (error=True: не сохранились настройки) показываем всё
     # равно: иначе изменения молча пропали бы после перезапуска.
-    if notification_style == "off" and not error:
+    if cfg.notification_style == "off" and not error:
         return
-    rounded = (notification_style == "win11")
+    rounded = (cfg.notification_style == "win11")
     def create_notification():
         try:
             notification = tk.Toplevel()
@@ -2016,7 +1716,11 @@ def show_notification(message, error=False):
             screen_width = notification.winfo_screenwidth()
             screen_height = notification.winfo_screenheight()
             window_width = 350
-            window_height = 110 if error else 70
+            window_height = 70
+            # Всегда одна строка: переноса нет, а при крупном масштабе Windows окно расширяется под текст.
+            message_label = tk.Label(notification, text=message, fg='#F44336' if error else '#4CAF50',
+                                     bg='#2b2b2b', font=('Arial', 11, 'bold'))
+            window_width = max(window_width, message_label.winfo_reqwidth() + 24)
             x = screen_width - window_width - 10
             y = screen_height - window_height - 50
             notification.geometry(f'{window_width}x{window_height}+{x}+{y}')
@@ -2025,9 +1729,6 @@ def show_notification(message, error=False):
                     _round_notification_corners(notification, window_width, window_height)
                 except Exception as e:
                     log(f"Не удалось скруглить углы уведомления: {e}")
-            message_label = tk.Label(notification, text=message, fg='#F44336' if error else '#4CAF50',
-                                     bg='#2b2b2b', font=('Arial', 11, 'bold'),
-                                     wraplength=window_width - 20, justify='center')
             message_label.pack(expand=True)
             def close_notification():
                 try:
@@ -2064,6 +1765,7 @@ def sync_current_mode():
         if is_hdr_enabled(force_refresh=True) == "hdr":
             log("HDR активен при старте – синхронизация режима по яркости пропущена (считаем стандартным)")
             current_mode_index = 0
+            log(f"Режим при старте: {get_mode_name(0)} (по умолчанию, HDR включён)")
             return
     except Exception as e:
         log(f"Не удалось проверить HDR при старте: {e}")
@@ -2086,8 +1788,9 @@ def sync_current_mode():
         if attempt < 2:
             time.sleep(0.5)
     if brightness is None or local_dimming is None:
-        log("Режим при старте не определён – считаем стандартным")
         current_mode_index = 0
+        log(f"Режим при старте не определён, принят по умолчанию: {get_mode_name(0)} "
+            f"(яркость={brightness}, затемнение={local_dimming})")
         return
     if (brightness == modes[0]["brightness"] and local_dimming == modes[0]["local_dimming"]):
         current_mode_index = 0
@@ -2097,6 +1800,11 @@ def sync_current_mode():
         diff_standard = abs(brightness - modes[0]["brightness"])
         diff_gaming = abs(brightness - modes[1]["brightness"])
         current_mode_index = 0 if diff_standard < diff_gaming else 1
+    exact = (brightness, local_dimming) == (modes[current_mode_index]["brightness"],
+                                            modes[current_mode_index]["local_dimming"])
+    how = "точное совпадение" if exact else "ближайший по яркости"
+    log(f"Режим при старте: {get_mode_name(current_mode_index)} ({how}; "
+        f"яркость={brightness}, затемнение={local_dimming})")
 
 def _remember_monitor(i):
     """Запоминает device path выбранного монитора (сохраняет настройки, только если он изменился)."""
@@ -2285,7 +1993,7 @@ def _render_icon(color_hex, size=64):
 def create_image(mode_index=None):
     """Иконка трея: чёрный фон и квадрат в центре цвета режима mode_index (по умолчанию – текущего).
     При выключенной настройке цвета – всегда стандартный (белый) центр."""
-    if not icon_color_enabled:
+    if not cfg.icon_color_enabled:
         return _render_icon(DEFAULT_ICON_COLORS[0])
     if mode_index is None:
         mode_index = current_mode_index
@@ -2413,7 +2121,7 @@ def apply_mode_settings(mode_index):
         success_dimming = set_local_dimming(monitor, mode["local_dimming"])
         if success_dimming:
             log(f"LD {mode['local_dimming']} установлен успешно")
-        if halo_enabled and mode.get("halo") is not None:
+        if cfg.halo_enabled and mode.get("halo") is not None:
             halo_result = ensure_halo(monitor, mode["halo"])
             if halo_result == "written":
                 log(f"Halo {mode['halo']} записан в монитор")
@@ -2763,7 +2471,7 @@ def is_game_window(hwnd, ignore_custom=False, process_name=None):
                 last_excluded_process_logged = process_name
             return False
     if _is_media_player_name(process_name):
-        if not media_players_enabled:
+        if not cfg.media_players_enabled:
             # Учёт медиаплееров выключен: полноэкранный плеер не должен считаться игрой по размеру и
             # стилю окна (is_game выше) – иначе настройка ничего не отключает.
             return False
@@ -2791,7 +2499,7 @@ def delayed_media_switch(hwnd):
     # (см. его определение выше, зачем).
     with game_state_lock:
         # Автопереключение могли выключить за время задержки – режим менять нельзя.
-        if not auto_switch_enabled:
+        if not cfg.auto_switch_enabled:
             log("Авто-переключение выключено – переключение медиаплеера отменено")
             return
         # Ручной режим пользователь выбрал вручную – автопереключение по медиа
@@ -2821,7 +2529,7 @@ def delayed_media_switch(hwnd):
                 log("Ошибка чтения яркости – переключение медиаплеера отменено")
             return
         if current_mode_index != 1:
-            log(f"Медиаплеер подтверждён: {get_process_name(hwnd) or 'неизвестный процесс'} через {media_delay_seconds} сек – переключение на игровой режим")
+            log(f"Медиаплеер подтверждён: {get_process_name(hwnd) or 'неизвестный процесс'} через {cfg.media_delay_seconds} сек – переключение на игровой режим")
             if apply_mode_by_index(1, hwnd=hwnd):
                 game_window_hwnd = hwnd
                 last_reported_state = True
@@ -2853,12 +2561,12 @@ def tray_refresh():
 
 def is_custom_excluded(key):
     """Есть ли игра в своих исключениях (учитывается, только когда свои исключения включены в настройках)."""
-    return bool(key) and custom_exclusions_enabled and key in custom_excluded_processes
+    return bool(key) and cfg.custom_exclusions_enabled and key in custom_excluded_processes
 
 def custom_exclusion_toggle(key):
     """Добавляет игру в свои исключения или убирает из них. "added" / "removed"; None, если свои исключения
     выключены или процесс уже во встроенных исключениях."""
-    if not key or not custom_exclusions_enabled:
+    if not key or not cfg.custom_exclusions_enabled:
         return None
     if key in custom_excluded_processes:
         custom_excluded_processes.remove(key)
@@ -2910,7 +2618,7 @@ def monitor_loop():
         try:
             hwnd = user32.GetForegroundWindow()
 
-            if not auto_switch_enabled:
+            if not cfg.auto_switch_enabled:
                 # Состояние при смене настройки сбрасывает on_auto_switch_changed() (под game_state_lock).
                 # Авто-HDR и запоминание игры для меню трея от автопереключения режимов не зависят.
                 with game_state_lock:
@@ -2973,7 +2681,7 @@ def monitor_loop():
             is_media = False
             if hwnd:
                 is_game = is_game_window(hwnd)
-                if is_game and media_players_enabled:
+                if is_game and cfg.media_players_enabled:
                     process_name = get_process_name(hwnd)
                     if _is_media_player_name(process_name):
                         is_media = True
@@ -3012,8 +2720,8 @@ def monitor_loop():
                                 loop_log_gate["media_hdr_error"] = None
                                 with media_timer_lock:
                                     if media_timer is None:
-                                        log(f"Медиаплеер обнаружен: {process_name} – запускаем задержку {media_delay_seconds} сек")
-                                        media_timer = threading.Timer(media_delay_seconds, delayed_media_switch, args=[hwnd])
+                                        log(f"Медиаплеер обнаружен: {process_name} – запускаем задержку {cfg.media_delay_seconds} сек")
+                                        media_timer = threading.Timer(cfg.media_delay_seconds, delayed_media_switch, args=[hwnd])
                                         media_timer.daemon = True
                                         media_timer.start()
                 else:
@@ -3209,717 +2917,8 @@ def get_local_dimming_name(value):
             return option["name"]
     return t("dimming_unknown")
 
-# ===================== СОВРЕМЕННЫЙ ИНТЕРФЕЙС (стиль Windows 11) =====================
-# Лёгкий набор виджетов на чистом tkinter: карточки со скруглёнными углами, переключатели,
-# ползунки, кнопки. Цвета берутся из светлой/тёмной темы Windows (AppsUseLightTheme).
-UI_FONT = "Segoe UI"
-UI_FONT_SEMIBOLD = "Segoe UI Semibold"
+# Набор виджетов окон (W11Card, W11Button, ui_palette, …) живёт в ui_kit.py.
 
-# Акцентный цвет интерфейса совпадает с цветом текста всплывающих уведомлений (show_notification).
-NOTIFY_ACCENT = "#4CAF50"
-
-_UI_PALETTES = {
-    "dark": {"bg": "#202020", "card": "#2B2B2B", "border": "#383838", "divider": "#383838",
-             "text": "#FFFFFF", "muted": "#A0A0A0", "accent": NOTIFY_ACCENT, "on_accent": "#000000",
-             "field": "#333333", "field_border": "#4A4A4A", "hover": "#383838", "pressed": "#2F2F2F",
-             "thumb": "#6B6B6B", "off": "#A0A0A0", "disabled": "#6A6A6A", "warn": "#FFB84D",
-             "accent_hover": "#66BB6A", "button": "#363636", "button_hover": "#404040",
-             "nav_selected": "#323232", "nav_hover": "#292929"},
-    "light": {"bg": "#F3F3F3", "card": "#FFFFFF", "border": "#E3E3E3", "divider": "#EBEBEB",
-              "text": "#1A1A1A", "muted": "#5F5F5F", "accent": NOTIFY_ACCENT, "on_accent": "#000000",
-              "field": "#FFFFFF", "field_border": "#C9C9C9", "hover": "#F0F0F0", "pressed": "#E8E8E8",
-              "thumb": "#BDBDBD", "off": "#5F5F5F", "disabled": "#A8A8A8", "warn": "#9D5D00",
-              "accent_hover": "#43A047", "button": "#FBFBFB", "button_hover": "#F3F3F3",
-              "nav_selected": "#E4E4E4", "nav_hover": "#ECECEC"},
-}
-
-def ui_palette():
-    """(палитра, это_тёмная_тема). Тема из настроек: «dark» (по умолчанию), «light» или «system»
-    (по настройке «Режим приложений по умолчанию» в Windows)."""
-    dark = True
-    if ui_theme == "light":
-        dark = False
-    elif ui_theme == "system":
-        try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-                                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
-                dark = winreg.QueryValueEx(key, "AppsUseLightTheme")[0] == 0
-        except Exception:
-            pass
-    return _UI_PALETTES["dark" if dark else "light"], dark
-
-def _colorref(hex_color):
-    r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
-    return (b << 16) | (g << 8) | r
-
-def ui_style_window(win, pal, dark):
-    """Фон окна по палитре; тёмный/светлый заголовок и цвет шапки под фон (Windows 10 1809+ / 11)."""
-    win.configure(bg=pal["bg"])
-    try:
-        win.update_idletasks()
-        hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
-        dwm = ctypes.windll.dwmapi
-        def set_attr(attr, value):
-            v = ctypes.c_int(value)
-            dwm.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), attr, ctypes.byref(v), ctypes.sizeof(v))
-        set_attr(20, 1 if dark else 0)            # DWMWA_USE_IMMERSIVE_DARK_MODE
-        set_attr(35, _colorref(pal["bg"]))        # DWMWA_CAPTION_COLOR (Windows 11)
-        set_attr(36, _colorref(pal["text"]))      # DWMWA_TEXT_COLOR (Windows 11)
-    except Exception:
-        pass
-
-def ui_setup_ttk(win, pal):
-    """Стили ttk для выпадающих списков и полосы прокрутки (остальное рисуют свои виджеты)."""
-    style = ttk.Style(win)
-    try:
-        style.theme_use("clam")
-    except tk.TclError:
-        pass
-    style.configure("W11.TCombobox", fieldbackground=pal["field"], background=pal["field"],
-                    foreground=pal["text"], arrowcolor=pal["text"], bordercolor=pal["field_border"],
-                    lightcolor=pal["field"], darkcolor=pal["field"], padding=(8, 5),
-                    selectbackground=pal["field"], selectforeground=pal["text"])
-    style.map("W11.TCombobox",
-              fieldbackground=[("readonly", pal["field"]), ("disabled", pal["card"])],
-              foreground=[("disabled", pal["disabled"])],
-              bordercolor=[("focus", pal["accent"]), ("active", pal["accent"])],
-              selectbackground=[("readonly", pal["field"])],
-              selectforeground=[("readonly", pal["text"])],
-              arrowcolor=[("disabled", pal["disabled"])])
-    win.option_add("*TCombobox*Listbox.background", pal["card"])
-    win.option_add("*TCombobox*Listbox.foreground", pal["text"])
-    win.option_add("*TCombobox*Listbox.selectBackground", pal["accent"])
-    win.option_add("*TCombobox*Listbox.selectForeground", pal["on_accent"])
-    win.option_add("*TCombobox*Listbox.font", (UI_FONT, 10))
-    style.layout("W11.Vertical.TScrollbar",
-                 [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
-                     ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
-    style.configure("W11.Vertical.TScrollbar", troughcolor=pal["bg"], background=pal["thumb"],
-                    bordercolor=pal["bg"], lightcolor=pal["thumb"], darkcolor=pal["thumb"],
-                    relief="flat", width=8, gripcount=0)
-    style.map("W11.Vertical.TScrollbar", background=[("active", pal["muted"])],
-              lightcolor=[("active", pal["muted"])], darkcolor=[("active", pal["muted"])])
-
-def _round_rect(canvas, x1, y1, x2, y2, r, **kw):
-    pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2, x2 - r, y2,
-           x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
-    return canvas.create_polygon(pts, smooth=True, **kw)
-
-
-# Pillow нужен программе и для значка в трее, поэтому импортируется безусловно. Сглаживание использует
-# rounded_rectangle (Pillow 8.2+): на более старой версии один раз отключаем его и рисуем примитивами canvas.
-from PIL import Image as _PILImage, ImageDraw as _PILDraw
-if not hasattr(_PILDraw.ImageDraw, "rounded_rectangle"):
-    _PILImage = None
-
-_AA_SCALE = 4
-_aa_cache = {}
-
-
-def _aa_image(w, h, bg, shapes, cache=True):
-    """Изображение w×h со сглаживанием: фигуры рисуются в 4-кратном размере и уменьшаются. None – старый Pillow.
-    Фигуры: ("rrect", x1, y1, x2, y2, r, fill, outline), ("circle", cx, cy, r, fill, outline),
-    ("line", x1, y1, x2, y2, width, fill)."""
-    if _PILImage is None or w < 1 or h < 1:
-        return None
-    key = (w, h, bg, tuple(shapes))
-    photo = _aa_cache.get(key)
-    if photo is not None:
-        return photo
-    try:
-        s = _AA_SCALE
-        img = _PILImage.new("RGB", (w * s, h * s), bg)
-        draw = _PILDraw.Draw(img)
-        for sh in shapes:
-            if sh[0] == "rrect":
-                _, x1, y1, x2, y2, r, fill, outline = sh
-                draw.rounded_rectangle([x1 * s, y1 * s, x2 * s - 1, y2 * s - 1], radius=r * s,
-                                       fill=fill or None, outline=outline or None, width=s)
-            elif sh[0] == "circle":
-                _, cx, cy, r, fill, outline = sh
-                draw.ellipse([(cx - r) * s, (cy - r) * s, (cx + r) * s - 1, (cy + r) * s - 1],
-                             fill=fill or None, outline=outline or None, width=s)
-            elif sh[0] == "arc":
-                _, cx, cy, r, a0, a1, width, color = sh
-                draw.arc([(cx - r) * s, (cy - r) * s, (cx + r) * s, (cy + r) * s], start=a0, end=a1,
-                         fill=color, width=int(width * s))
-            elif sh[0] == "poly":
-                _, pts, fill = sh
-                draw.polygon([c * s for c in pts], fill=fill)
-                # Лёгкое скругление углов: обводка той же краской с круглым соединением.
-                draw.line([c * s for c in pts] + [pts[0] * s, pts[1] * s], fill=fill, width=int(1.6 * s), joint="curve")
-            elif sh[0] == "line":
-                _, x1, y1, x2, y2, width, fill = sh
-                draw.line([x1 * s, y1 * s, x2 * s, y2 * s], fill=fill, width=int(width * s))
-                rr = width * s / 2
-                for px, py in ((x1, y1), (x2, y2)):
-                    draw.ellipse([px * s - rr, py * s - rr, px * s + rr, py * s + rr], fill=fill)
-        resample = getattr(_PILImage, "Resampling", _PILImage).LANCZOS
-        img = img.resize((w, h), resample)
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        photo = tk.PhotoImage(data=base64.b64encode(buf.getvalue()).decode("ascii"))
-    except Exception:
-        return None
-    if cache and w * h <= 30000:
-        if len(_aa_cache) > 400:
-            _aa_cache.clear()
-        _aa_cache[key] = photo
-    return photo
-
-
-def _track_focus(widget):
-    """Кольцо фокуса рисуется только при переходе с клавиатуры (Tab). После щелчка мышью его нет:
-    иначе обводка оставалась бы на последнем нажатом элементе, пока фокус не уйдёт на другой."""
-    widget._ring = False
-    widget._pointer = False
-
-    def on_press(event):
-        widget._pointer = True
-
-    def on_in(event):
-        widget._ring = not widget._pointer
-        widget._pointer = False
-        widget._draw()
-
-    def on_out(event):
-        widget._ring = False
-        widget._pointer = False
-        widget._draw()
-    # Нажатие ловим на отдельном теге привязок, который идёт первым: собственный обработчик виджета может
-    # вернуть "break", и тогда обычная привязка не сработала бы.
-    tag = f"W11Focus{id(widget)}"
-    widget.bindtags((tag,) + widget.bindtags())
-    widget.bind_class(tag, "<ButtonPress-1>", on_press)
-    widget.bind("<FocusIn>", on_in, add="+")
-    widget.bind("<FocusOut>", on_out, add="+")
-
-
-def _paint(canvas, w, h, bg, shapes, tag=None):
-    """Рисует фигуры на canvas: сглаженным изображением, а без Pillow – примитивами canvas."""
-    kw = {"tags": tag} if tag else {}
-    photo = _aa_image(w, h, bg, shapes, cache=tag is None)
-    if photo is not None:
-        canvas._aa_photo = photo      # ссылка, чтобы изображение не удалил сборщик мусора
-        canvas.create_image(0, 0, anchor="nw", image=photo, **kw)
-        return
-    for sh in shapes:
-        if sh[0] == "rrect":
-            _round_rect(canvas, sh[1], sh[2], sh[3], sh[4], sh[5], fill=sh[6] or "", outline=sh[7] or "", **kw)
-        elif sh[0] == "circle":
-            canvas.create_oval(sh[1] - sh[3], sh[2] - sh[3], sh[1] + sh[3], sh[2] + sh[3],
-                               fill=sh[4] or "", outline=sh[5] or "", **kw)
-        elif sh[0] == "arc":
-            # В Tk углы идут против часовой стрелки, в Pillow – по часовой.
-            canvas.create_arc(sh[1] - sh[3], sh[2] - sh[3], sh[1] + sh[3], sh[2] + sh[3], start=-sh[5],
-                              extent=sh[5] - sh[4], style="arc", width=sh[6], outline=sh[7], **kw)
-        elif sh[0] == "poly":
-            canvas.create_polygon(*sh[1], fill=sh[2], outline=sh[2], **kw)
-        elif sh[0] == "line":
-            canvas.create_line(sh[1], sh[2], sh[3], sh[4], width=sh[5], fill=sh[6], capstyle="round", **kw)
-
-
-class W11Toggle(tk.Canvas):
-    """Переключатель как в Windows 11: включён – заливка акцентом и тёмный кружок справа."""
-    def __init__(self, parent, pal, variable, command=None, bg=None):
-        super().__init__(parent, width=46, height=24, bg=bg or pal["card"], highlightthickness=0,
-                         bd=0, cursor="hand2", takefocus=1)
-        self.pal, self.var, self.command, self.enabled = pal, variable, command, True
-        self._bg = bg or pal["card"]
-        self.bind("<Button-1>", self._click)
-        self.bind("<space>", self._click)
-        _track_focus(self)
-        self._trace = variable.trace_add("write", lambda *a: self._draw())
-        self.bind("<Destroy>", lambda e: self._untrace(), add="+")
-        self._draw()
-
-    def _untrace(self):
-        try:
-            self.var.trace_remove("write", self._trace)
-        except Exception:
-            pass
-
-    def _click(self, event=None):
-        if not self.enabled:
-            return "break"
-        self.focus_set()
-        self.var.set(not self.var.get())
-        if self.command:
-            self.command()
-        return "break"
-
-    def set_enabled(self, enabled):
-        self.enabled = bool(enabled)
-        self.configure(cursor="hand2" if self.enabled else "arrow")
-        self._draw()
-
-    def _draw(self):
-        p = self.pal
-        self.delete("all")
-        on = bool(self.var.get())
-        if on:
-            track = p["accent"] if self.enabled else p["disabled"]
-            shapes = [("rrect", 1, 1, 45, 23, 11, track, None),
-                      ("circle", 34, 12, 7, p["on_accent"] if self.enabled else self._bg, None)]
-        else:
-            line = p["off"] if self.enabled else p["disabled"]
-            shapes = [("rrect", 1, 1, 45, 23, 11, self._bg, line), ("circle", 12, 12, 5, line, None)]
-        if self._ring and self.enabled:
-            shapes.append(("rrect", 0, 0, 46, 24, 12, None, p["text"]))
-        _paint(self, 46, 24, self._bg, shapes)
-
-
-class W11Slider(tk.Canvas):
-    """Ползунок: заполненная часть дорожки – акцентом, на бегунке акцентная точка. Работает и с клавиатурой."""
-    PAD = 11
-
-    def __init__(self, parent, pal, variable, from_=0, to=100, width=210, command=None, bg=None):
-        super().__init__(parent, width=width, height=26, bg=bg or pal["card"], highlightthickness=0,
-                         bd=0, cursor="hand2", takefocus=1)
-        self.pal, self.var, self.lo, self.hi, self.command = pal, variable, from_, to, command
-        self._bg = bg or pal["card"]
-        self.enabled = True
-        self.bind("<Configure>", lambda e: self._draw())
-        self.bind("<Button-1>", self._mouse)
-        self.bind("<B1-Motion>", self._mouse)
-        for key, delta in (("<Left>", -1), ("<Down>", -1), ("<Right>", 1), ("<Up>", 1),
-                           ("<Prior>", 10), ("<Next>", -10)):
-            self.bind(key, lambda e, d=delta: self._nudge(d))
-        _track_focus(self)
-        self._trace = variable.trace_add("write", lambda *a: self._draw())
-        self.bind("<Destroy>", lambda e: self._untrace(), add="+")
-
-    def _untrace(self):
-        try:
-            self.var.trace_remove("write", self._trace)
-        except Exception:
-            pass
-
-    def _value(self):
-        try:
-            return max(self.lo, min(self.hi, int(self.var.get())))
-        except (tk.TclError, ValueError):
-            return self.lo
-
-    def _set(self, value):
-        value = max(self.lo, min(self.hi, int(value)))
-        if value != self._value():
-            self.var.set(value)
-            if self.command:
-                self.command()
-
-    def _mouse(self, event):
-        if not self.enabled:
-            return
-        self.focus_set()
-        span = max(1, (self.winfo_width() or int(self["width"])) - 2 * self.PAD)
-        self._set(round(self.lo + (event.x - self.PAD) / span * (self.hi - self.lo)))
-
-    def _nudge(self, delta):
-        if self.enabled:
-            self._set(self._value() + delta)
-        return "break"
-
-    def set_enabled(self, enabled):
-        self.enabled = bool(enabled)
-        self.configure(cursor="hand2" if self.enabled else "arrow")
-        self._draw()
-
-    def _draw(self):
-        p = self.pal
-        self.delete("all")
-        actual = self.winfo_width()   # до показа окна winfo_width() равен 1 – берём заданную ширину
-        w = max(2 * self.PAD + 2, actual if actual > 1 else int(self["width"]))
-        span = max(1, w - 2 * self.PAD)
-        x = self.PAD + span * (self._value() - self.lo) / (self.hi - self.lo)
-        cy = 13
-        accent = p["accent"] if self.enabled else p["disabled"]
-        ring = p["text"] if (self._ring and self.enabled) else p["field_border"]
-        shapes = [("line", self.PAD, cy, w - self.PAD, cy, 4, p["thumb"] if self.enabled else p["field_border"])]
-        if x > self.PAD:
-            shapes.append(("line", self.PAD, cy, x, cy, 4, accent))
-        shapes += [("circle", x, cy, 9, p["field"], ring), ("circle", x, cy, 5, accent, None)]
-        _paint(self, w, 26, self._bg, shapes)
-
-
-class W11Button(tk.Canvas):
-    """Кнопка со скруглёнными углами. kind: 'accent' (главная) или 'default'."""
-    def __init__(self, parent, pal, text, command, kind="default", bg=None, padx=18, pady=7, min_width=0):
-        self.pal, self.command, self.kind, self._text = pal, command, kind, text
-        self._bg = bg or pal["card"]
-        self.font = tkfont.Font(family=UI_FONT, size=10)
-        self.padx, self.pady, self.min_width = padx, pady, min_width
-        w, h = self._size()
-        super().__init__(parent, width=w, height=h, bg=bg or pal["card"], highlightthickness=0, bd=0,
-                         cursor="hand2", takefocus=1)
-        self._state = "normal"
-        self.enabled = True
-        self.bind("<Enter>", lambda e: self._set_state("hover"))
-        self.bind("<Leave>", lambda e: self._set_state("normal"))
-        self.bind("<ButtonPress-1>", lambda e: (self.focus_set(), self._set_state("pressed")))
-        self.bind("<ButtonRelease-1>", self._release)
-        self.bind("<Return>", lambda e: self._invoke())
-        self.bind("<space>", lambda e: self._invoke())
-        _track_focus(self)
-        self._draw()
-
-    def _size(self):
-        return (max(self.min_width, self.font.measure(self._text) + 2 * self.padx),
-                self.font.metrics("linespace") + 2 * self.pady)
-
-    def set_text(self, text):
-        self._text = text
-        w, h = self._size()
-        self.configure(width=w, height=h)
-        self._draw()
-
-    def set_enabled(self, enabled):
-        self.enabled = bool(enabled)
-        self.configure(cursor="hand2" if self.enabled else "arrow")
-        self._draw()
-
-    def _set_state(self, state):
-        if self._state != state:
-            self._state = state
-            self._draw()
-
-    def _release(self, event):
-        inside = 0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height()
-        self._set_state("hover" if inside else "normal")
-        if inside:
-            self._invoke()
-
-    def _invoke(self):
-        if self.enabled and self.command:
-            self.command()
-
-    def _draw(self):
-        p = self.pal
-        self.delete("all")
-        w, h = int(self["width"]), int(self["height"])
-        if self.kind == "accent":
-            fill = {"normal": p["accent"], "hover": p["accent_hover"], "pressed": p["accent"]}[self._state]
-            outline, fg = fill, p["on_accent"]
-        else:
-            fill = {"normal": p["button"], "hover": p["button_hover"], "pressed": p["pressed"]}[self._state]
-            outline, fg = p["field_border"], p["text"]
-        if not self.enabled:
-            fill, outline, fg = p["card"], p["field_border"], p["disabled"]
-        elif self._ring:
-            outline = p["text"]
-        _paint(self, w, h, self._bg, [("rrect", 0, 0, w, h, 6, fill, outline)])
-        self.create_text(w / 2, h / 2, text=self._text, fill=fg, font=self.font)
-
-
-class W11NavItem(tk.Canvas):
-    """Пункт бокового меню: выбранный отмечен плашкой и акцентной полоской слева, как в Параметрах Windows 11."""
-    def __init__(self, parent, pal, text, command, bg=None):
-        super().__init__(parent, height=40, bg=bg or pal["bg"], highlightthickness=0, bd=0,
-                         cursor="hand2", takefocus=1)
-        self.pal, self.command, self._text = pal, command, text
-        self._bg = bg or pal["bg"]
-        self.font = tkfont.Font(family=UI_FONT, size=11)
-        self.selected = False
-        self.hover = False
-        self.bind("<Configure>", lambda e: self._draw())
-        self.bind("<Enter>", lambda e: self._set_hover(True))
-        self.bind("<Leave>", lambda e: self._set_hover(False))
-        self.bind("<Button-1>", lambda e: (self.focus_set(), self.command()))
-        self.bind("<Return>", lambda e: self.command())
-        self.bind("<space>", lambda e: self.command())
-        _track_focus(self)
-
-    def _set_hover(self, value):
-        self.hover = value
-        self._draw()
-
-    def set_selected(self, value):
-        self.selected = bool(value)
-        self._draw()
-
-    def _draw(self):
-        p = self.pal
-        self.delete("all")
-        actual = self.winfo_width()
-        w = max(20, actual if actual > 1 else 200)
-        shapes = []
-        if self.selected or self.hover:
-            shapes.append(("rrect", 4, 3, w - 4, 37, 6, p["nav_selected"] if self.selected else p["nav_hover"], None))
-        if self.selected:
-            shapes.append(("line", 8, 12, 8, 28, 3, p["accent"]))
-        if self._ring:
-            shapes.append(("rrect", 4, 3, w - 4, 37, 6, None, p["muted"]))
-        _paint(self, w, 40, self._bg, shapes)
-        self.create_text(24, 20, text=self._text, anchor="w", font=self.font, fill=p["text"])
-
-
-class W11Icon(tk.Canvas):
-    """Маленький значок 28×28: 'refresh' (проверка обновлений), 'warn' (треугольник с восклицательным знаком)
-    или 'report' (облачко с восклицательным знаком).
-    С command ведёт себя как кнопка с подсветкой при наведении."""
-    SIZE = 28
-    _ring = False
-
-    def __init__(self, parent, pal, icon, command=None, bg=None, size=None):
-        size = size or self.SIZE   # размер задаётся только для значка 'report'; остальные нарисованы под 28
-        super().__init__(parent, width=size, height=size, bg=bg or pal["bg"], highlightthickness=0,
-                         bd=0, cursor="hand2" if command else "arrow", takefocus=1 if command else 0)
-        self.size = size
-        self.pal, self.icon, self.command, self._bg = pal, icon, command, bg or pal["bg"]
-        self.hover = False
-        self.busy = False
-        if command:
-            self.bind("<Enter>", lambda e: self._set_hover(True))
-            self.bind("<Leave>", lambda e: self._set_hover(False))
-            self.bind("<Button-1>", lambda e: self._invoke())
-            self.bind("<Return>", lambda e: self._invoke())
-            self.bind("<space>", lambda e: self._invoke())
-            _track_focus(self)
-        self._draw()
-
-    def _set_hover(self, value):
-        self.hover = value
-        self._draw()
-
-    def set_busy(self, busy):
-        self.busy = bool(busy)
-        self._draw()
-
-    def _invoke(self):
-        if self.command and not self.busy:
-            self.command()
-
-    def _draw(self):
-        p = self.pal
-        self.delete("all")
-        shapes = []
-        if self.command and (self.hover or self._ring) and not self.busy:
-            shapes.append(("rrect", 0, 0, self.size, self.size, 6, p["nav_hover"], None))
-        if self.icon == "refresh":
-            color = p["disabled"] if self.busy else (p["text"] if self.hover else p["muted"])
-            cx = cy = 14
-            r, a1 = 6.5, 320
-            shapes.append(("arc", cx, cy, r, 30, a1, 2, color))
-            t_ = math.radians(a1)
-            px, py = cx + r * math.cos(t_), cy + r * math.sin(t_)       # конец дуги
-            tx, ty = -math.sin(t_), math.cos(t_)                         # касательная (по часовой)
-            nx, ny = math.cos(t_), math.sin(t_)                          # радиус наружу
-            tip = (px + tx * 4.2, py + ty * 4.2)
-            b1 = (px - tx * 0.6 + nx * 3.6, py - ty * 0.6 + ny * 3.6)
-            b2 = (px - tx * 0.6 - nx * 3.6, py - ty * 0.6 - ny * 3.6)
-            shapes.append(("poly", (tip[0], tip[1], b1[0], b1[1], b2[0], b2[1]), color))
-        elif self.icon == "report":   # облачко с «!»; знак рисуем цветом фона, чтобы он выглядел вырезом
-            color = p["text"] if self.hover else p["muted"]
-            cut = p["nav_hover"] if self.hover else self._bg
-            # Рисунок задан на сетке 24×24 так, чтобы границы знака «!» попадали точно на пиксели (ось x=12, толщина 2):
-            # при дробных координатах тонкий вырез получал размытые края и лишние светлые пиксели.
-            k = self.size / 24.0
-            shapes.append(("rrect", 2 * k, 3 * k, 22 * k, 19 * k, 5 * k, color, None))
-            shapes.append(("poly", (6 * k, 17 * k, 6 * k, 22.5 * k, 12 * k, 17 * k), color))
-            shapes.append(("rrect", 11 * k, 7 * k, 13 * k, 12 * k, 0.5 * k, cut, None))   # палочка «!»
-            shapes.append(("rrect", 11 * k, 14 * k, 13 * k, 16 * k, 0.5 * k, cut, None))  # точка «!»
-        else:   # warn: треугольник и восклицательный знак рисуем фигурами (шрифтовой «!» выходил за основание)
-            shapes.append(("poly", (14, 4.5, 24.5, 22.5, 3.5, 22.5), p["warn"]))
-            shapes.append(("line", 14, 10.6, 14, 15.6, 2.2, "#000000"))
-            shapes.append(("circle", 14, 18.9, 1.35, "#000000", None))
-        _paint(self, self.size, self.size, self._bg, shapes)
-
-
-class W11Row:
-    """Строка внутри карточки: слева заголовок и пояснение, справа элемент управления (self.right)."""
-    def __init__(self, wrap, left, right, title_label, desc_label):
-        self.wrap, self.left, self.right = wrap, left, right
-        self.title_label, self.desc_label = title_label, desc_label
-
-    def show(self):
-        self.wrap.grid()
-
-    def hide(self):
-        self.wrap.grid_remove()
-
-    def set_visible(self, visible):
-        self.show() if visible else self.hide()
-
-    def set_dim(self, dim, pal):
-        """Приглушает заголовок строки (когда её элемент отключён)."""
-        if self.title_label is not None:
-            self.title_label.configure(fg=pal["disabled"] if dim else pal["text"])
-
-
-class W11Card(tk.Canvas):
-    """Карточка со скруглёнными углами и рамкой. Строки добавляются через add_row()."""
-    INSET = 3
-
-    def __init__(self, parent, pal):
-        super().__init__(parent, bg=pal["bg"], highlightthickness=0, bd=0, height=10)
-        self.pal = pal
-        self.body = tk.Frame(self, bg=pal["card"])
-        self.body.columnconfigure(0, weight=1)
-        self._win = self.create_window(self.INSET, self.INSET, window=self.body, anchor="nw")
-        self._rows = 0
-        self.bind("<Configure>", self._on_canvas)
-        self.body.bind("<Configure>", self._on_body)
-
-    def _on_canvas(self, event):
-        self.itemconfigure(self._win, width=max(1, event.width - 2 * self.INSET))
-        self._redraw()
-
-    def _on_body(self, event):
-        self.configure(height=event.height + 2 * self.INSET)
-
-    def _redraw(self):
-        self.delete("bg")
-        w, h = self.winfo_width(), self.winfo_height()
-        if w > 4 and h > 4:
-            _paint(self, w, h, self.pal["bg"], [("rrect", 0, 0, w, h, 8, self.pal["card"], self.pal["border"])], tag="bg")
-            self.tag_lower("bg")
-
-    def add_row(self, title=None, desc=None, desc_color=None):
-        p = self.pal
-        n, self._rows = self._rows, self._rows + 1
-        wrap = tk.Frame(self.body, bg=p["card"])
-        wrap.grid(row=n, column=0, sticky="ew")
-        if n > 0:
-            tk.Frame(wrap, height=1, bg=p["divider"]).pack(fill="x")
-        inner = tk.Frame(wrap, bg=p["card"])
-        inner.pack(fill="x", padx=16, pady=9)
-        right = tk.Frame(inner, bg=p["card"])
-        right.pack(side="right", padx=(16, 0))
-        left = tk.Frame(inner, bg=p["card"])
-        left.pack(side="left", fill="x", expand=True)
-        title_label = desc_label = None
-        if title:
-            title_label = tk.Label(left, text=title, bg=p["card"], fg=p["text"], font=(UI_FONT, 10),
-                                   anchor="w", justify="left", wraplength=300)
-            title_label.pack(anchor="w")
-        if desc:
-            desc_label = tk.Label(left, text=desc, bg=p["card"], fg=desc_color or p["muted"],
-                                  font=(UI_FONT, 9), anchor="w", justify="left", wraplength=300)
-            desc_label.pack(anchor="w", pady=(2, 0))
-        if title_label or desc_label:
-            labels = [lbl for lbl in (title_label, desc_label) if lbl is not None]
-            left.bind("<Configure>", lambda e, ls=labels: [l.configure(wraplength=max(120, e.width - 4)) for l in ls])
-        return W11Row(wrap, left, right, title_label, desc_label)
-
-
-class W11Page(tk.Frame):
-    """Колонка страницы: заголовки разделов и карточки (через grid, чтобы блоки можно было скрывать и показывать)."""
-    def __init__(self, parent, pal):
-        super().__init__(parent, bg=pal["bg"])
-        self.pal = pal
-        self.columnconfigure(0, weight=1)
-        self._n = 0
-
-    def _place(self, widget, pady):
-        widget.grid(row=self._n, column=0, sticky="ew", pady=pady)
-        self._n += 1
-        return widget
-
-    def title(self, text):
-        return self._place(tk.Label(self, text=text, bg=self.pal["bg"], fg=self.pal["text"],
-                                    font=(UI_FONT_SEMIBOLD, 20), anchor="w"), (0, 12))
-
-    def section(self, text):
-        return self._place(tk.Label(self, text=text, bg=self.pal["bg"], fg=self.pal["text"],
-                                    font=(UI_FONT_SEMIBOLD, 11), anchor="w"), (14, 6))
-
-    def card(self):
-        return self._place(W11Card(self, self.pal), (0, 0))
-
-    def gap(self, px=16):
-        return self._place(tk.Frame(self, height=px, bg=self.pal["bg"]), 0)
-
-    def holder(self):
-        """Пустой контейнер на всю ширину страницы: в нём содержимое можно пересобирать (например, список)."""
-        frame = tk.Frame(self, bg=self.pal["bg"])
-        frame.columnconfigure(0, weight=1)
-        return self._place(frame, 0)
-
-
-def ui_entry(parent, pal, textvariable=None, width=8, justify="left"):
-    return tk.Entry(parent, textvariable=textvariable, width=width, justify=justify, bg=pal["field"],
-                    fg=pal["text"], insertbackground=pal["text"], relief="flat", bd=0,
-                    highlightthickness=1, highlightbackground=pal["field_border"],
-                    highlightcolor=pal["accent"], disabledbackground=pal["card"],
-                    disabledforeground=pal["disabled"], selectbackground=pal["accent"],
-                    selectforeground=pal["on_accent"], font=(UI_FONT, 10))
-
-def ui_combo(parent, values, variable, width=22):
-    combo = ttk.Combobox(parent, style="W11.TCombobox", textvariable=variable, values=values,
-                         state="readonly", width=width, font=(UI_FONT, 10))
-
-    def release_focus(event):
-        # После выбора значения фокус возвращается окну: рамка фокуса и подсветка текста не остаются на списке.
-        event.widget.selection_clear()
-        event.widget.winfo_toplevel().focus_set()
-    combo.bind("<<ComboboxSelected>>", release_focus, add="+")
-    return combo
-
-def ui_label(parent, pal, text, muted=False, bold=False, size=10, bg=None, **kw):
-    return tk.Label(parent, text=text, bg=bg or pal["card"], fg=pal["muted"] if muted else pal["text"],
-                    font=(UI_FONT_SEMIBOLD if bold else UI_FONT, size), **kw)
-
-def ui_toggle(parent, pal, variable, command=None, bg=None):
-    """Переключатель с подписью «Вкл/Выкл» справа, как в Параметрах Windows 11."""
-    frame = tk.Frame(parent, bg=bg or pal["card"])
-    state_var = tk.StringVar()
-
-    def refresh(*_):
-        state_var.set(t("toggle_on") if variable.get() else t("toggle_off"))
-    label = tk.Label(frame, textvariable=state_var, bg=bg or pal["card"], fg=pal["text"],
-                     font=(UI_FONT, 10), width=5, anchor="w")
-    toggle = W11Toggle(frame, pal, variable, command=command, bg=bg)
-    label.pack(side="right", padx=(8, 0))
-    toggle.pack(side="right")
-    trace = variable.trace_add("write", refresh)
-    frame.bind("<Destroy>", lambda e: _safe_untrace(variable, trace), add="+")
-    refresh()
-    frame.toggle = toggle
-    return frame
-
-def _safe_untrace(variable, trace):
-    try:
-        variable.trace_remove("write", trace)
-    except Exception:
-        pass
-
-def ui_bind_wheel(widget, canvas):
-    """Прокрутка страницы колесом мыши над любым вложенным виджетом."""
-    def on_wheel(event):
-        canvas.yview_scroll(int(-event.delta / 120) or (-1 if event.delta > 0 else 1), "units")
-        return "break"
-    widget.bind("<MouseWheel>", on_wheel, add="+")
-    for child in widget.winfo_children():
-        ui_bind_wheel(child, canvas)
-
-def ui_scrolled_page(window, pal, page_factory):
-    """Прокручиваемая страница. Возвращает (page, canvas, update_scroll)."""
-    holder = tk.Frame(window, bg=pal["bg"])
-    holder.pack(side="top", fill="both", expand=True)
-    canvas = tk.Canvas(holder, bg=pal["bg"], highlightthickness=0, bd=0)
-    scrollbar = ttk.Scrollbar(holder, orient="vertical", style="W11.Vertical.TScrollbar", command=canvas.yview)
-    canvas.configure(yscrollcommand=scrollbar.set)
-    outer = tk.Frame(canvas, bg=pal["bg"])
-    outer.columnconfigure(0, weight=1)
-    win_id = canvas.create_window(0, 0, window=outer, anchor="nw")
-    page = page_factory(outer)
-    page.grid(row=0, column=0, sticky="ew", padx=24, pady=(20, 20))
-    state = {"scroll": None}
-
-    def update_scroll(event=None):
-        canvas.configure(scrollregion=canvas.bbox("all"))
-        need = outer.winfo_reqheight() > canvas.winfo_height() > 1
-        if need != state["scroll"]:
-            state["scroll"] = need
-            if need:
-                scrollbar.pack(side="right", fill="y")
-            else:
-                scrollbar.pack_forget()
-                canvas.yview_moveto(0)
-    canvas.pack(side="left", fill="both", expand=True)
-    outer.bind("<Configure>", update_scroll)
-    canvas.bind("<Configure>", lambda e: (canvas.itemconfigure(win_id, width=e.width), update_scroll()))
-    return page, canvas, update_scroll, holder
 
 
 _settings_ui = {"window": None, "show_page": None}
@@ -4060,7 +3059,7 @@ def show_issue_report_dialog():
             return
     except tk.TclError:
         pass
-    pal, dark = ui_palette()
+    pal, dark = ui_palette(cfg.ui_theme)
     width = 640
     inner_w = width - 48
     dialog = tk.Toplevel()
@@ -4254,11 +3253,10 @@ def parse_int_field(text):
 
 def reset_settings_to_defaults():
     """Возвращает все настройки программы к значениям по умолчанию, сохраняет и применяет их."""
-    global icon_color_enabled, notification_style, auto_switch_enabled, media_players_enabled
-    global media_delay_seconds, custom_exclusions_enabled, halo_enabled, halo_verified_value, ui_theme
-    global advanced_settings_enabled, debug_enabled, HOTKEY_MODIFIERS, HOTKEY_VK, monitor_device_path, monitor_manual
-    global current_language, auto_update_check, last_update_check, update_info
-    prev_auto_switch = auto_switch_enabled
+    global halo_verified_value
+    global HOTKEY_MODIFIERS, HOTKEY_VK, monitor_device_path, monitor_manual
+    global current_language
+    prev_auto_switch = cfg.auto_switch_enabled
     prev_manual = monitor_manual
     prev_hotkey = (HOTKEY_MODIFIERS, HOTKEY_VK)
     current_language = detect_system_language()
@@ -4266,28 +3264,17 @@ def reset_settings_to_defaults():
     hdr_settings.clear()
     hdr_settings.update({"auto_set_preset": False, "preset_number": 5})
     icon_colors[:] = DEFAULT_ICON_COLORS
-    icon_color_enabled = False
-    notification_style = "win10"
-    auto_switch_enabled = True
-    media_players_enabled = True
-    media_delay_seconds = 2
+    cfg.reset()   # все простые настройки – к значениям по умолчанию
     custom_excluded_processes.clear()
-    custom_exclusions_enabled = False
-    halo_enabled = False
     halo_verified_value = None
     hdr_auto.reset()
-    auto_update_check = False
-    last_update_check = 0.0
-    update_info = None
-    ui_theme = "dark"
-    advanced_settings_enabled = False
-    debug_enabled = False
+    updates.reset()
     HOTKEY_MODIFIERS, HOTKEY_VK = DEFAULT_HOTKEY_MOD, DEFAULT_HOTKEY_VK
     monitor_device_path = None
     monitor_manual = False
     window_positions.clear()
     try:
-        set_autostart(False)
+        autostart.set_enabled(False)
     except Exception as e:
         log(f"Сброс: не удалось отключить автозапуск: {e}")
     save_settings()
@@ -4296,8 +3283,8 @@ def reset_settings_to_defaults():
         request_hotkey_update(HOTKEY_MODIFIERS, HOTKEY_VK)
     update_tray_icon(current_mode_index)
     rebuild_tray_menu()
-    if auto_switch_enabled != prev_auto_switch:
-        threading.Thread(target=on_auto_switch_changed, args=(auto_switch_enabled,), daemon=True).start()
+    if cfg.auto_switch_enabled != prev_auto_switch:
+        threading.Thread(target=on_auto_switch_changed, args=(cfg.auto_switch_enabled,), daemon=True).start()
 
     def reapply_current_mode():
         if prev_manual:
@@ -4308,6 +3295,174 @@ def reset_settings_to_defaults():
                 apply_mode_settings(current_mode_index)
     threading.Thread(target=reapply_current_mode, daemon=True).start()
     show_notification(t("notif_settings_reset"))
+
+
+class ProgramListEditor:
+    """Список программ в окне настроек: один вид и один способ добавления и для игр с авто-HDR, и для исключений.
+
+    Строка списка: значок, имя процесса, подпись (необязательно), переключатель (если with_toggle) и «Убрать».
+    Под списком: поле ввода имени процесса, «Добавить» и «Выбрать из запущенных» (если pick_button). Строки с включённым
+    переключателем показаны выше остальных. Правки копятся в items и
+    применяются кнопкой «Сохранить» окна настроек. Элемент списка – словарь {"name": имя процесса, "on": переключатель
+    (если with_toggle), ...}; лишние поля (например, last_seen) сохраняются как есть.
+    """
+
+    def __init__(self, window, pal, dark, update_scroll, page, items, *, hint, empty_text, with_toggle=False,
+                 describe=None, new_item=None, blocked=(), top_gap=0, pick_button=True):
+        self.window, self.pal, self.dark, self.update_scroll = window, pal, dark, update_scroll
+        self.items = [dict(item) for item in items]
+        self.empty_text, self.with_toggle, self.describe = empty_text, with_toggle, describe
+        self.new_item = new_item or (lambda name: {"name": name, "on": True} if with_toggle else {"name": name})
+        self.blocked = {name.lower() for name in blocked}   # имена, которые добавить нельзя (встроенные исключения)
+        self._icons = {}                                    # имя -> PhotoImage; ссылки держим здесь, иначе Tk удалит картинки
+        self._entry_var = tk.StringVar()
+
+        self.holder = page.holder()                         # всё вместе, чтобы блок можно было скрыть целиком
+        if top_gap:
+            tk.Frame(self.holder, height=top_gap, bg=pal["bg"]).pack(fill="x")
+        hint_card = W11Card(self.holder, pal)
+        hint_card.pack(fill="x")
+        hint_card.add_row(None, desc=hint)
+        tk.Frame(self.holder, height=10, bg=pal["bg"]).pack(fill="x")
+        self._list_holder = tk.Frame(self.holder, bg=pal["bg"])
+        self._list_holder.pack(fill="x")
+        tk.Frame(self.holder, height=10, bg=pal["bg"]).pack(fill="x")
+        add_card = W11Card(self.holder, pal)
+        add_card.pack(fill="x")
+        add_row = add_card.add_row()
+        entry = ui_entry(add_row.left, pal, textvariable=self._entry_var, width=30)
+        entry.pack(side="left", ipady=5, padx=(0, 8))
+        entry.bind("<Return>", lambda event: self.add_from_entry())
+        W11Button(add_row.left, pal, t("settings_list_add"), self.add_from_entry).pack(side="left", padx=(0, 8))
+        if pick_button:
+            W11Button(add_row.left, pal, t("settings_list_running"), self.pick_running).pack(side="left")
+        ui_label(add_row.right, pal, "").pack()
+        self._render()
+
+    def names(self):
+        return [item["name"] for item in self.items]
+
+    def set_visible(self, visible):
+        if visible:
+            self.holder.grid()
+        else:
+            self.holder.grid_remove()
+        self.update_scroll()
+
+    def add(self, text):
+        """Добавляет программу по имени процесса наверх списка. False (и уведомление), если имя неверное, уже есть
+        в списке или входит во встроенные исключения."""
+        name = normalize_process_name(text)
+        if not name:
+            show_notification(t("err_list_invalid"), error=True)
+            return False
+        if name in self.blocked:
+            show_notification(t("err_list_builtin", name=name), error=True)
+            return False
+        if name in self.names():
+            show_notification(t("err_list_duplicate", name=name), error=True)
+            return False
+        self.items.insert(0, self.new_item(name))
+        self._entry_var.set("")
+        self._render()
+        return True
+
+    def add_from_entry(self):
+        self.add(self._entry_var.get())
+
+    def remove(self, name):
+        self.items = [item for item in self.items if item["name"] != name]
+        self.window.after(0, self._render)   # не пересобираем список внутри обработчика нажатия его же кнопки
+
+    def _icon(self, name):
+        if name not in self._icons:
+            self._icons[name] = _settings_game_icon(name)
+        return self._icons[name]
+
+    def _render(self):
+        pal = self.pal
+        for child in self._list_holder.winfo_children():
+            child.destroy()
+        card = W11Card(self._list_holder, pal)
+        card.pack(fill="x")
+        if not self.items:
+            card.add_row(None, desc=self.empty_text)
+        items = self.items
+        if self.with_toggle:   # включённые – вверх; внутри групп порядок прежний (свежие выше)
+            items = sorted(items, key=lambda it: not it.get("on"))
+        for item in items:
+            description = self.describe(item) if self.describe else None
+            row = card.add_row(item["name"], desc=description or None)
+            tk.Label(row.left.master, image=self._icon(item["name"]), bg=pal["card"], bd=0).pack(
+                side="left", padx=(0, 12), before=row.left)
+            if self.with_toggle:
+                variable = tk.BooleanVar(value=bool(item.get("on")))
+                variable.trace_add("write", lambda *a, it=item, v=variable: it.__setitem__("on", bool(v.get())))
+                # строка переезжает сразу; пересборка через after(0) – не изнутри обработчика самого переключателя
+                ui_toggle(row.right, pal, variable, command=lambda: self.window.after(0, self._render)).pack(side="right")
+            W11Button(row.right, pal, t("settings_list_remove"), lambda n=item["name"]: self.remove(n),
+                      padx=12, pady=4).pack(side="right", padx=(0, 14) if self.with_toggle else (0, 0))
+        self.update_scroll()
+
+    def pick_running(self):
+        """Окно со списком запущенных программ с видимыми окнами: двойной щелчок или «Добавить» добавляет выбранную."""
+        window, pal = self.window, self.pal
+        dialog = tk.Toplevel(window)
+        dialog.withdraw()
+        apply_window_icon(dialog)
+        dialog.title(t("settings_list_running_title"))
+        dialog.transient(window)
+        dialog.resizable(False, False)
+        ui_style_window(dialog, pal, self.dark)
+        wx, wy = get_window_origin(window)
+        dialog.geometry(f"+{wx + 40}+{wy + 40}")
+        body = tk.Frame(dialog, bg=pal["bg"])
+        body.pack(fill="both", expand=True, padx=20, pady=16)
+        ui_label(body, pal, t("settings_list_running_hint"), muted=True, size=9, bg=pal["bg"],
+                 wraplength=480, justify="left").pack(anchor="w", pady=(0, 8))
+        list_frame = tk.Frame(body, bg=pal["field"], highlightthickness=1, highlightbackground=pal["field_border"])
+        list_frame.pack(fill="both", expand=True)
+        running_listbox = tk.Listbox(list_frame, width=70, height=14, exportselection=False, bg=pal["field"],
+                                     fg=pal["text"], selectbackground=pal["accent"], selectforeground=pal["on_accent"],
+                                     relief="flat", bd=0, highlightthickness=0, activestyle="none", font=(UI_FONT, 10))
+        running_scroll = ttk.Scrollbar(list_frame, orient="vertical", style="W11.Vertical.TScrollbar",
+                                       command=running_listbox.yview)
+        running_listbox.config(yscrollcommand=running_scroll.set)
+        running_listbox.pack(side="left", fill="both", expand=True, padx=(6, 0), pady=4)
+        running_names = []
+
+        def refresh_running():
+            running_names.clear()
+            running_listbox.delete(0, tk.END)
+            already = self.blocked | set(self.names())
+            for proc_name, title in list_windowed_processes():
+                if proc_name in already:
+                    continue
+                running_names.append(proc_name)
+                running_listbox.insert(tk.END, f"{proc_name}  \u2014  {title[:50]}")
+            if running_listbox.size() > 14:
+                running_scroll.pack(side="right", fill="y")
+            else:
+                running_scroll.pack_forget()
+
+        def choose_running(event=None):
+            selection = running_listbox.curselection()
+            if selection:
+                self.add(running_names[selection[0]])
+                dialog.destroy()
+
+        running_listbox.bind("<Double-Button-1>", choose_running)
+        dialog_buttons = tk.Frame(body, bg=pal["bg"])
+        dialog_buttons.pack(anchor="e", pady=(12, 0))
+        W11Button(dialog_buttons, pal, t("settings_list_add"), choose_running, kind="accent",
+                  bg=pal["bg"]).pack(side="left", padx=(0, 8))
+        W11Button(dialog_buttons, pal, t("settings_list_refresh"), refresh_running, bg=pal["bg"]).pack(side="left", padx=(0, 8))
+        W11Button(dialog_buttons, pal, t("btn_cancel"), dialog.destroy, bg=pal["bg"]).pack(side="left")
+        refresh_running()
+        dialog.update_idletasks()
+        dialog.deiconify()
+        ui_style_window(dialog, pal, self.dark)
+        dialog.focus_force()
 
 
 def create_settings_window(start_page="general"):
@@ -4323,7 +3478,7 @@ def create_settings_window(start_page="general"):
                 return
         except tk.TclError:
             pass
-        pal, dark = ui_palette()
+        pal, dark = ui_palette(cfg.ui_theme)
 
         # ---------- действия ----------
         def save_all_settings():
@@ -4363,31 +3518,31 @@ def create_settings_window(start_page="general"):
                     show_notification(t("notif_delay_field_error", error=e), error=True)
                     return
 
-                global auto_switch_enabled, media_players_enabled, media_delay_seconds
-                prev_auto_switch = auto_switch_enabled
-                auto_switch_enabled = auto_switch_var.get()
-                media_players_enabled = media_players_var.get()
-                media_delay_seconds = delay_val
-                if auto_switch_enabled != prev_auto_switch:
-                    threading.Thread(target=on_auto_switch_changed, args=(auto_switch_enabled,), daemon=True).start()
+                prev_auto_switch = cfg.auto_switch_enabled
+                cfg.auto_switch_enabled = auto_switch_var.get()
+                cfg.media_players_enabled = media_players_var.get()
+                cfg.media_delay_seconds = delay_val
+                if cfg.auto_switch_enabled != prev_auto_switch:
+                    threading.Thread(target=on_auto_switch_changed, args=(cfg.auto_switch_enabled,), daemon=True).start()
 
                 # Какие процессы добавлены в этом сохранении – считаем ДО перезаписи списка.
                 # Пока «свои исключения» выключены, ни один из процессов не считается новым.
-                global custom_exclusions_enabled
-                was_enabled = custom_exclusions_enabled
-                custom_exclusions_enabled = custom_excl_var.get()
+                was_enabled = cfg.custom_exclusions_enabled
+                cfg.custom_exclusions_enabled = custom_excl_var.get()
                 existing_exclusions = set(custom_excluded_processes) if was_enabled else set()
-                newly_added_exclusions = ([p for p in custom_excluded_local if p not in existing_exclusions]
-                                          if custom_exclusions_enabled else [])
-                custom_excluded_processes[:] = custom_excluded_local
+                excluded_names = excl_editor.names()
+                newly_added_exclusions = ([p for p in excluded_names if p not in existing_exclusions]
+                                          if cfg.custom_exclusions_enabled else [])
+                custom_excluded_processes[:] = excluded_names
 
-                global advanced_settings_enabled, debug_enabled
-                advanced_settings_enabled = advanced_var.get()
-                debug_enabled = debug_var.get()
+                cfg.advanced_settings_enabled = advanced_var.get()
+                cfg.debug_enabled = debug_var.get()
 
                 # Применяет правки списка и закрывает HDR-сессию, ставшую ненужной (в отдельном потоке), чистит значки
                 # и обновляет меню трея: его пункты игры зависят от настроек (свои исключения, авто-HDR).
-                hdr_auto.apply_ui_changes(hdr_auto_var.get(), hdr_flags, hdr_removed)
+                hdr_flags = {item["name"]: item["on"] for item in hdr_editor.items}
+                hdr_auto.apply_ui_changes(hdr_auto_var.get(), hdr_flags, hdr_original_names - set(hdr_flags),
+                                          [name for name in hdr_flags if name not in hdr_original_names])
 
                 global monitor_manual, monitor_device_path
                 previous_monitor = (monitor_manual, monitor_device_path)
@@ -4403,27 +3558,26 @@ def create_settings_window(start_page="general"):
                 modes[1]["brightness"] = gaming_brightness
                 modes[1]["local_dimming"] = gaming_dimming
                 # Halo Control: один общий переключатель для обоих режимов, значения хранятся в каждом режиме.
-                global halo_enabled, halo_verified_value, ui_theme, auto_update_check
-                halo_changed = ((halo_enabled, modes[0].get("halo"), modes[1].get("halo"))
+                global halo_verified_value
+                halo_changed = ((cfg.halo_enabled, modes[0].get("halo"), modes[1].get("halo"))
                                 != (halo_on_var.get(), standard_halo, gaming_halo))
-                halo_enabled = halo_on_var.get()
+                cfg.halo_enabled = halo_on_var.get()
                 # Автопроверку только что включили (было выключено) – проверяем сразу, дальше по расписанию.
-                update_check_now = auto_update_var.get() and not auto_update_check
-                auto_update_check = auto_update_var.get()
+                update_check_now = auto_update_var.get() and not updates.auto_check
+                updates.set_auto_check(auto_update_var.get())
                 if halo_changed:
                     halo_verified_value = None   # Halo изменили в настройках – сверяем/записываем заново
                 modes[0]["halo"] = standard_halo
                 modes[1]["halo"] = gaming_halo
                 hdr_settings["auto_set_preset"] = auto_set_preset
                 hdr_settings["preset_number"] = preset_number
-                global icon_color_enabled, notification_style
-                icon_color_enabled = icon_color_on
+                cfg.icon_color_enabled = icon_color_on
                 if icon_color_on:
                     icon_colors[0] = standard_icon_color
                     icon_colors[1] = gaming_icon_color
                 update_tray_icon(current_mode_index)
-                notification_style = notification_code_by_name.get(notification_var.get(), notification_style)
-                ui_theme = theme_code_by_name.get(theme_var.get(), ui_theme)
+                cfg.notification_style = notification_code_by_name.get(notification_var.get(), cfg.notification_style)
+                cfg.ui_theme = theme_code_by_name.get(theme_var.get(), cfg.ui_theme)
 
                 global HOTKEY_MODIFIERS, HOTKEY_VK
                 hotkey_changed = (new_hotkey_mod != HOTKEY_MODIFIERS) or (new_hotkey_vk != HOTKEY_VK)
@@ -4440,20 +3594,21 @@ def create_settings_window(start_page="general"):
                 # Ярлык автозапуска трогаем, только если состояние переключателя изменилось: при уже включённом
                 # автозапуске его не пересоздаём.
                 desired_autostart = autostart_var.get()
-                if desired_autostart == is_autostart_enabled():
+                if desired_autostart == autostart.is_enabled():
                     autostart_ok, autostart_error = True, ""
                 else:
-                    autostart_ok, autostart_error = set_autostart(desired_autostart)
+                    autostart_ok, autostart_error = autostart.set_enabled(desired_autostart)
 
                 if save_settings():
                     if autostart_ok:
                         show_notification(t("notif_settings_saved"))
                     else:
-                        show_notification(t("notif_autostart_error", error=autostart_error), error=True)
+                        show_notification(t("notif_autostart_error", error=short_error(autostart_error)), error=True)
                 else:
                     # Значения в памяти уже новые и действуют до перезапуска – молча терять их при
                     # следующем запуске нельзя, поэтому сообщаем причину.
-                    show_notification(t("notif_save_failed", error=last_save_error), error=True)
+                    log(f"Не удалось сохранить настройки: {last_save_error}")
+                    show_notification(t("notif_save_failed", error=short_error(last_save_error)), error=True)
                 # Переприменение настроек к текущему режиму – в отдельном потоке под game_state_lock.
                 # Так не блокируем UI на время DDC-операций и не гоняем с monitor_loop, который мог бы
                 # сменить current_mode_index прямо во время записи. Применяем и при ошибке записи файла:
@@ -4468,7 +3623,7 @@ def create_settings_window(start_page="general"):
                 threading.Thread(target=reapply_current_mode, daemon=True).start()
 
                 if update_check_now:
-                    threading.Thread(target=check_update_and_notify, daemon=True).start()
+                    threading.Thread(target=updates.check_and_notify, daemon=True).start()
 
                 if language_changed:
                     rebuild_tray_menu()
@@ -4484,9 +3639,11 @@ def create_settings_window(start_page="general"):
                 remember_window_position("settings", window)
                 window.destroy()
             except ValueError as e:
+                log(f"Настройки не приняты: {e}")
                 show_notification(t("notif_error", error=str(e)), error=True)
             except Exception as e:
-                show_notification(t("notif_save_error", error=e), error=True)
+                log(f"Ошибка сохранения настроек: {e}")
+                show_notification(t("notif_save_error", error=short_error(e)), error=True)
 
         def on_cancel():
             remember_window_position("settings", window)
@@ -4564,12 +3721,12 @@ def create_settings_window(start_page="general"):
             render_update_status("checking")
 
             def worker():
-                result = check_for_update()
+                result = updates.check_for_update()
                 tk_queue.put(("window", lambda: finish_update_check(result)))
             threading.Thread(target=worker, daemon=True).start()
 
-        if update_info:   # новая версия уже найдена раньше (в том числе автоматической проверкой)
-            render_update_status("available", update_info.get("url"))
+        if updates.info:   # новая версия уже найдена раньше (в том числе автоматической проверкой)
+            render_update_status("available", updates.info.get("url"))
 
         # Слева – меню категорий, справа – страница выбранной категории (каждая помещается без прокрутки).
         shell = tk.Frame(window, bg=pal["bg"])
@@ -4637,7 +3794,7 @@ def create_settings_window(start_page="general"):
         card = page.card()
 
         row = card.add_row(t("settings_autostart"))
-        autostart_var = tk.BooleanVar(value=is_autostart_enabled())
+        autostart_var = tk.BooleanVar(value=autostart.is_enabled())
         ui_toggle(row.right, pal, autostart_var).pack()
 
         row = card.add_row(t("settings_language_group"))
@@ -4649,7 +3806,7 @@ def create_settings_window(start_page="general"):
         row = card.add_row(t("settings_theme_title"), desc=t("settings_theme_desc"))
         theme_names = {"dark": t("theme_dark"), "light": t("theme_light"), "system": t("theme_system")}
         theme_code_by_name = {name: code for code, name in theme_names.items()}
-        theme_var = tk.StringVar(value=theme_names.get(ui_theme, theme_names["dark"]))
+        theme_var = tk.StringVar(value=theme_names.get(cfg.ui_theme, theme_names["dark"]))
         ui_combo(row.right, list(theme_names.values()), theme_var, width=20).pack()
 
         row = card.add_row(t("settings_notification_group"))
@@ -4659,7 +3816,7 @@ def create_settings_window(start_page="general"):
             "off": t("settings_notification_off"),
         }
         notification_code_by_name = {name: code for code, name in notification_names.items()}
-        notification_var = tk.StringVar(value=notification_names.get(notification_style, notification_names["win10"]))
+        notification_var = tk.StringVar(value=notification_names.get(cfg.notification_style, notification_names["win10"]))
         ui_combo(row.right, list(notification_names.values()), notification_var, width=20).pack()
 
         # Горячая клавиша: подсказка под заголовком заменяется сообщениями во время записи комбинации.
@@ -4743,7 +3900,7 @@ def create_settings_window(start_page="general"):
 
         # Цвет значка в трее: переключатель и по строке на каждый режим (строки видны, только когда включено).
         row = card.add_row(t("settings_icon_color_enabled"))
-        icon_color_var = tk.BooleanVar(value=icon_color_enabled)
+        icon_color_var = tk.BooleanVar(value=cfg.icon_color_enabled)
         ui_toggle(row.right, pal, icon_color_var).pack()
         icon_color_rows = []
 
@@ -4817,16 +3974,16 @@ def create_settings_window(start_page="general"):
         card = page.card()
 
         row = card.add_row(t("settings_auto_switch"))
-        auto_switch_var = tk.BooleanVar(value=auto_switch_enabled)
+        auto_switch_var = tk.BooleanVar(value=cfg.auto_switch_enabled)
         ui_toggle(row.right, pal, auto_switch_var).pack()
 
         row_media = card.add_row(t("settings_media_players"))
-        media_players_var = tk.BooleanVar(value=media_players_enabled)
+        media_players_var = tk.BooleanVar(value=cfg.media_players_enabled)
         media_toggle = ui_toggle(row_media.right, pal, media_players_var)
         media_toggle.pack()
 
         row_delay = card.add_row(t("settings_media_delay_label").rstrip(": "))
-        media_delay_var = tk.StringVar(value=str(media_delay_seconds))
+        media_delay_var = tk.StringVar(value=str(cfg.media_delay_seconds))
         media_delay_entry = ui_entry(row_delay.right, pal, textvariable=media_delay_var, width=6, justify="center")
         media_delay_entry.pack(side="left", ipady=4)
         ui_label(row_delay.right, pal, t("settings_range_1_60"), muted=True, size=9).pack(side="left", padx=(8, 0))
@@ -4847,135 +4004,16 @@ def create_settings_window(start_page="general"):
         page.gap(16)
         card = page.card()
         row = card.add_row(t("settings_exclusions_group"), desc=t("settings_exclusions_toggle_desc"))
-        custom_excl_var = tk.BooleanVar(value=custom_exclusions_enabled)
+        custom_excl_var = tk.BooleanVar(value=cfg.custom_exclusions_enabled)
         ui_toggle(row.right, pal, custom_excl_var).pack()
 
-        custom_excluded_local = list(custom_excluded_processes)
-        exclusion_entry_var = tk.StringVar()
-
-        row_hint = card.add_row(None, desc=t("settings_exclusions_hint"))
-
-        row_list = card.add_row()
-        list_box = tk.Frame(row_list.left, bg=pal["field"], highlightthickness=1,
-                            highlightbackground=pal["field_border"])
-        list_box.pack(fill="x")
-        exclusions_listbox = tk.Listbox(list_box, height=4, exportselection=False, bg=pal["field"],
-                                        fg=pal["text"], selectbackground=pal["accent"],
-                                        selectforeground=pal["on_accent"], relief="flat", bd=0,
-                                        highlightthickness=0, activestyle="none", font=(UI_FONT, 10))
-        exclusions_scroll = ttk.Scrollbar(list_box, orient="vertical", style="W11.Vertical.TScrollbar",
-                                          command=exclusions_listbox.yview)
-        exclusions_listbox.config(yscrollcommand=exclusions_scroll.set)
-        exclusions_listbox.pack(side="left", fill="x", expand=True, padx=(6, 0), pady=4)
-        for excluded_name in custom_excluded_local:
-            exclusions_listbox.insert(tk.END, excluded_name)
-
-        def refresh_exclusions_scroll():
-            # Полоса прокрутки нужна, только когда записи не помещаются.
-            if exclusions_listbox.size() > 4:
-                exclusions_scroll.pack(side="right", fill="y")
-            else:
-                exclusions_scroll.pack_forget()
-        refresh_exclusions_scroll()
-
-        def add_exclusion(name=None):
-            normalized = normalize_process_name(exclusion_entry_var.get() if name is None else name)
-            if not normalized:
-                show_notification(t("err_exclusion_invalid"), error=True)
-                return
-            if normalized in custom_excluded_local or normalized in [p.lower() for p in EXCLUDED_PROCESSES]:
-                show_notification(t("err_exclusion_duplicate", name=normalized), error=True)
-                return
-            custom_excluded_local.append(normalized)
-            exclusions_listbox.insert(tk.END, normalized)
-            exclusion_entry_var.set("")
-            refresh_exclusions_scroll()
-
-        def remove_exclusion():
-            for index in reversed(exclusions_listbox.curselection()):
-                del custom_excluded_local[index]
-                exclusions_listbox.delete(index)
-            refresh_exclusions_scroll()
-
-        def pick_running_process():
-            dialog = tk.Toplevel(window)
-            dialog.withdraw()
-            apply_window_icon(dialog)
-            dialog.title(t("settings_exclusions_running_title"))
-            dialog.transient(window)
-            dialog.resizable(False, False)
-            ui_style_window(dialog, pal, dark)
-            wx, wy = get_window_origin(window)
-            dialog.geometry(f"+{wx + 40}+{wy + 40}")
-            body = tk.Frame(dialog, bg=pal["bg"])
-            body.pack(fill="both", expand=True, padx=20, pady=16)
-            ui_label(body, pal, t("settings_exclusions_running_hint"), muted=True, size=9, bg=pal["bg"],
-                     wraplength=480, justify="left").pack(anchor="w", pady=(0, 8))
-            list_frame = tk.Frame(body, bg=pal["field"], highlightthickness=1,
-                                  highlightbackground=pal["field_border"])
-            list_frame.pack(fill="both", expand=True)
-            running_listbox = tk.Listbox(list_frame, width=70, height=14, exportselection=False,
-                                         bg=pal["field"], fg=pal["text"], selectbackground=pal["accent"],
-                                         selectforeground=pal["on_accent"], relief="flat", bd=0,
-                                         highlightthickness=0, activestyle="none", font=(UI_FONT, 10))
-            running_scroll = ttk.Scrollbar(list_frame, orient="vertical", style="W11.Vertical.TScrollbar",
-                                           command=running_listbox.yview)
-            running_listbox.config(yscrollcommand=running_scroll.set)
-            running_listbox.pack(side="left", fill="both", expand=True, padx=(6, 0), pady=4)
-            running_names = []
-
-            def refresh_running():
-                running_names.clear()
-                running_listbox.delete(0, tk.END)
-                already = {p.lower() for p in EXCLUDED_PROCESSES} | set(custom_excluded_local)
-                for proc_name, title in list_windowed_processes():
-                    if proc_name in already:
-                        continue
-                    running_names.append(proc_name)
-                    running_listbox.insert(tk.END, f"{proc_name}  \u2014  {title[:50]}")
-                if running_listbox.size() > 14:
-                    running_scroll.pack(side="right", fill="y")
-                else:
-                    running_scroll.pack_forget()
-
-            def choose_running(event=None):
-                selection = running_listbox.curselection()
-                if selection:
-                    add_exclusion(running_names[selection[0]])
-                    dialog.destroy()
-
-            running_listbox.bind("<Double-Button-1>", choose_running)
-            dialog_buttons = tk.Frame(body, bg=pal["bg"])
-            dialog_buttons.pack(anchor="e", pady=(12, 0))
-            W11Button(dialog_buttons, pal, t("settings_exclusions_add"), choose_running, kind="accent",
-                      bg=pal["bg"]).pack(side="left", padx=(0, 8))
-            W11Button(dialog_buttons, pal, t("settings_exclusions_refresh"), refresh_running,
-                      bg=pal["bg"]).pack(side="left", padx=(0, 8))
-            W11Button(dialog_buttons, pal, t("btn_cancel"), dialog.destroy, bg=pal["bg"]).pack(side="left")
-            refresh_running()
-            dialog.update_idletasks()
-            dialog.deiconify()
-            ui_style_window(dialog, pal, dark)
-            dialog.focus_force()
-
-        row_add = card.add_row()
-        exclusion_entry = ui_entry(row_add.left, pal, textvariable=exclusion_entry_var, width=30)
-        exclusion_entry.pack(side="left", ipady=5, padx=(0, 8))
-        exclusion_entry.bind("<Return>", lambda e: add_exclusion())
-        W11Button(row_add.left, pal, t("settings_exclusions_add"), add_exclusion).pack(side="left")
-        ui_label(row_add.right, pal, "").pack()
-
-        row_buttons = card.add_row()
-        W11Button(row_buttons.left, pal, t("settings_exclusions_running"), pick_running_process).pack(
-            side="left", padx=(0, 8))
-        W11Button(row_buttons.left, pal, t("settings_exclusions_remove"), remove_exclusion).pack(side="left")
-
-        exclusion_rows = (row_hint, row_list, row_add, row_buttons)
+        excl_editor = ProgramListEditor(
+            window, pal, dark, update_scroll, page, [{"name": name} for name in custom_excluded_processes],
+            hint=t("settings_exclusions_hint"), empty_text=t("settings_exclusions_empty"),
+            blocked=EXCLUDED_PROCESSES, top_gap=10)
 
         def toggle_exclusions_block():
-            for r in exclusion_rows:
-                r.set_visible(custom_excl_var.get())
-            update_scroll()
+            excl_editor.set_visible(custom_excl_var.get())
 
         toggle_exclusions_block()
         custom_excl_var.trace_add("write", lambda *a: toggle_exclusions_block())
@@ -4988,43 +4026,16 @@ def create_settings_window(start_page="general"):
         ui_toggle(row.right, pal, hdr_auto_var).pack()
 
         page.section(t("settings_hdr_games_title"))
-        # Правки списка копятся здесь и применяются кнопкой «Сохранить»; за время, пока окно открыто, список мог
-        # пополниться новыми играми, поэтому при сохранении меняем только то, что поправил пользователь.
-        hdr_local = hdr_auto.snapshot_games()
-        hdr_flags = {g["name"]: bool(g["hdr"]) for g in hdr_local}
-        hdr_removed = set()
-        hdr_icons = {}   # имя игры -> PhotoImage; ссылки держим здесь, иначе Tk удалит картинки
-        card = page.card()
-        card.add_row(None, desc=t("settings_hdr_games_hint"))
-        page.gap(10)
-        hdr_list_holder = page.holder()
-
-        def render_hdr_games():
-            for child in hdr_list_holder.winfo_children():
-                child.destroy()
-            games_card = W11Card(hdr_list_holder, pal)
-            games_card.pack(fill="x")
-            visible = [g for g in hdr_local if g["name"] not in hdr_removed]
-            if not visible:
-                games_card.add_row(None, desc=t("settings_hdr_games_empty"))
-            for g in visible:
-                game_row = games_card.add_row(g["name"], desc=_hdr_last_seen_text(g.get("last_seen")) or None)
-                if g["name"] not in hdr_icons:
-                    hdr_icons[g["name"]] = _settings_game_icon(g["name"])
-                tk.Label(game_row.left.master, image=hdr_icons[g["name"]], bg=pal["card"], bd=0).pack(
-                    side="left", padx=(0, 12), before=game_row.left)
-                flag_var = tk.BooleanVar(value=hdr_flags.get(g["name"], False))
-                flag_var.trace_add("write", lambda *a, n=g["name"], v=flag_var: hdr_flags.__setitem__(n, bool(v.get())))
-                ui_toggle(game_row.right, pal, flag_var).pack(side="right")
-                W11Button(game_row.right, pal, t("settings_hdr_remove"), lambda n=g["name"]: remove_hdr_game(n),
-                          padx=12, pady=4).pack(side="right", padx=(0, 14))
-            update_scroll()
-
-        def remove_hdr_game(name):
-            hdr_removed.add(name)
-            window.after(0, render_hdr_games)   # не пересобираем список внутри обработчика нажатия его же кнопки
-
-        render_hdr_games()
+        # Правки списка копятся в редакторе и применяются кнопкой «Сохранить»; за время, пока окно открыто, список мог
+        # пополниться играми, поэтому при сохранении меняем только то, что тронул пользователь.
+        hdr_original_names = {g["name"] for g in hdr_auto.snapshot_games()}
+        hdr_editor = ProgramListEditor(
+            window, pal, dark, update_scroll, page,
+            [{"name": g["name"], "on": bool(g["hdr"]), "last_seen": g.get("last_seen")} for g in hdr_auto.snapshot_games()],
+            hint=t("settings_hdr_games_hint"), empty_text=t("settings_hdr_games_empty"), with_toggle=True,
+            describe=lambda item: _hdr_last_seen_text(item.get("last_seen")) or None,
+            new_item=lambda name: {"name": name, "on": True, "last_seen": None}, blocked=EXCLUDED_PROCESSES,
+            pick_button=False)
 
         # ---------- Режимы монитора ----------
         page = pages["modes"]
@@ -5152,7 +4163,7 @@ def create_settings_window(start_page="general"):
         # Одинаковые уровни сверяются с монитором один раз и дальше не переписываются, разные – пишутся при смене режима.
         halo_card = page.card()
         row = halo_card.add_row(t("settings_halo_title"), desc=t("settings_halo_desc"))
-        halo_on_var = tk.BooleanVar(value=halo_enabled)
+        halo_on_var = tk.BooleanVar(value=cfg.halo_enabled)
         ui_toggle(row.right, pal, halo_on_var).pack()
         halo_rows = []
 
@@ -5171,7 +4182,7 @@ def create_settings_window(start_page="general"):
         page = pages["advanced"]
         card = page.card()
         row = card.add_row(t("settings_advanced_settings"))
-        advanced_var = tk.BooleanVar(value=advanced_settings_enabled)
+        advanced_var = tk.BooleanVar(value=cfg.advanced_settings_enabled)
         ui_toggle(row.right, pal, advanced_var).pack()
 
         row_auto_set = card.add_row(t("settings_hdr_autoset"), desc=t("settings_hdr_autoset_warning"),
@@ -5185,7 +4196,7 @@ def create_settings_window(start_page="general"):
         preset_entry.pack(ipady=4)
 
         row_debug = card.add_row(t("settings_debug_enable"), desc=t("settings_debug_file_label", file=DEBUG_LOG_FILE))
-        debug_var = tk.BooleanVar(value=debug_enabled)
+        debug_var = tk.BooleanVar(value=cfg.debug_enabled)
         def open_log_folder():
             # Файл лога есть – открываем папку с уже выделенным файлом, иначе просто папку.
             try:
@@ -5289,14 +4300,14 @@ def create_settings_window(start_page="general"):
         for mode, name_key in ((modes[0], "settings_standard_mode"), (modes[1], "settings_gaming_mode")):
             parts = [t("about_brightness_part", brightness=mode["brightness"]),
                      t("about_dimming_part", dimming=get_local_dimming_name(mode["local_dimming"]))]
-            if halo_enabled and mode.get("halo") is not None:
+            if cfg.halo_enabled and mode.get("halo") is not None:
                 parts.append(t("about_halo_part", halo=mode["halo"]))
             card.add_row(t(name_key), desc=" \u00b7 ".join(parts))
 
         page.section(t("about_excluded_title").rstrip(":"))
         card = page.card()
         excluded_text = t("about_excluded_list")
-        if custom_exclusions_enabled and custom_excluded_processes:
+        if cfg.custom_exclusions_enabled and custom_excluded_processes:
             excluded_text += " " + t("about_excluded_custom", count=len(custom_excluded_processes))
         card.add_row(None, desc=excluded_text)
 
@@ -5309,7 +4320,7 @@ def create_settings_window(start_page="general"):
         page.gap(14)
         card = page.card()
         row = card.add_row(t("settings_auto_update"), desc=t("settings_auto_update_desc"))
-        auto_update_var = tk.BooleanVar(value=auto_update_check)
+        auto_update_var = tk.BooleanVar(value=updates.auto_check)
         ui_toggle(row.right, pal, auto_update_var).pack()
         row = card.add_row(t("settings_file_title"), desc=SETTINGS_FILE)
         W11Button(row.right, pal, t("settings_open_folder"), open_settings_folder).pack()
@@ -5351,7 +4362,7 @@ def set_hdr_color_preset():
             if hdr_check_result != "hdr":
                 log("HDR не включен (или ошибка чтения – не подтверждено, пресет не трогаем)")
                 return
-            if not (advanced_settings_enabled and hdr_settings["auto_set_preset"]):
+            if not (cfg.advanced_settings_enabled and hdr_settings["auto_set_preset"]):
                 log("Автоустановка пресета отключена (или скрыта в дополнительных настройках)")
                 show_notification(t("notif_hdr_enabled"))
                 return
@@ -5542,6 +4553,10 @@ def acquire_single_instance():
 
 # ===================== Подключение модулей авто-HDR =====================
 winapi_games.log = log
+ui_kit.configure(t=t)
+updates.configure(log=log, t=t, save_settings=save_settings, show_notification=show_notification,
+                  app_version=APP_VERSION, github_repo=GITHUB_REPO)
+autostart.configure(log=log, save_settings=save_settings, script_path=os.path.abspath(__file__), app_dir=_APP_DIR)
 tray_menu.log = log
 hdr_auto.configure(
     log=log, t=t, save_settings=save_settings, show_notification=show_notification,
@@ -5552,23 +4567,23 @@ hdr_auto.configure(
     hdr_method_cache=hdr_method_cache, reset_confirmed_hdr=reset_confirmed_hdr,
     apply_mode_settings=apply_mode_settings, get_current_mode_index=lambda: current_mode_index,
     dc_set_hdr=_dc_set_hdr, tray_refresh=tray_refresh, is_custom_excluded=is_custom_excluded,
-    custom_exclusions_enabled=lambda: custom_exclusions_enabled, excluded_names=lambda: list(custom_excluded_processes),
+    custom_exclusions_enabled=lambda: cfg.custom_exclusions_enabled, excluded_names=lambda: list(custom_excluded_processes),
     GAME_THRESHOLD=GAME_THRESHOLD, winapi=winapi_games, icons=game_icons)
 
 if __name__ == "__main__":
     load_settings()
     if not acquire_single_instance():
         sys.exit(0)
-    migrate_legacy_autostart()
-    refresh_autostart_link()
+    autostart.migrate_legacy()
+    autostart.refresh_link()
     print(t("console_start"))
     print(t("console_standard", dimming=modes[0]['local_dimming'], brightness=modes[0]['brightness']))
     print(t("console_gaming", dimming=modes[1]['local_dimming'], brightness=modes[1]['brightness']))
     print(t("console_hdr", auto=hdr_settings['auto_set_preset'], preset=hdr_settings['preset_number']))
     print(t("console_hdr_auto", state=t("console_on") if hdr_auto.is_enabled() else t("console_off")))
-    print(t("console_auto_switch", state=t("console_on") if auto_switch_enabled else t("console_off")))
-    print(t("console_media", state=t("console_enabled") if media_players_enabled else t("console_disabled")))
-    print(t("console_media_delay", delay=media_delay_seconds))
+    print(t("console_auto_switch", state=t("console_on") if cfg.auto_switch_enabled else t("console_off")))
+    print(t("console_media", state=t("console_enabled") if cfg.media_players_enabled else t("console_disabled")))
+    print(t("console_media_delay", delay=cfg.media_delay_seconds))
     print(t("console_debug", state=t("console_debug_on") if is_debug_active() else t("console_debug_off")))
     print(t("console_hotkey", hotkey=hotkey_to_string(HOTKEY_MODIFIERS, HOTKEY_VK)))
 
@@ -5588,17 +4603,17 @@ if __name__ == "__main__":
     hdr_auto.start_background()   # быстрый наблюдатель за запуском игр и очистка кэша значков
 
     print(t("console_started", mode=get_mode_name(current_mode_index)))
-    if auto_switch_enabled:
+    if cfg.auto_switch_enabled:
         print(t("console_auto_active"))
-        if media_players_enabled:
-            print(t("console_media_on", delay=media_delay_seconds))
+        if cfg.media_players_enabled:
+            print(t("console_media_on", delay=cfg.media_delay_seconds))
         else:
             print(t("console_media_off"))
     else:
         print(t("console_auto_off"))
     print(t("console_excluded"))
     print(t("console_manual_toggle", hotkey=hotkey_to_string(HOTKEY_MODIFIERS, HOTKEY_VK)))
-    threading.Thread(target=lambda: (time.sleep(8), maybe_auto_check_update()), daemon=True).start()
+    threading.Thread(target=lambda: (time.sleep(8), updates.maybe_auto_check()), daemon=True).start()
     tray_icon.run()
     # Выход: даём потоку Tk корректно закрыться и завершаем процесс сразу. Иначе интерпретатор при остановке
     # может зависнуть на потоках (Tk-цикл, DDC-вызов), и консоль, из которой запущена программа, не вернёт приглашение.
