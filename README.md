@@ -4,7 +4,8 @@
 
 
 ## English
-<img width="1382" height="557" alt="изображение" src="https://github.com/user-attachments/assets/e2f1fc1d-c3fa-48a0-8f69-dd9c370701c8" />
+<img width="1381" height="557" alt="изображение" src="https://github.com/user-attachments/assets/7bae4c27-a1bd-4cef-a1af-583bdba24240" />
+
 
 Python utility for automatically switching settings on Titan Army monitors.
 
@@ -13,7 +14,7 @@ The program allows you to manually or automatically switch between Standard and 
 ## Features
 - Automatic game detection
 - Automatic media player detection (MPC-HC, MPC-BE, VLC, PotPlayer)
-- HDR detection
+- Automatic HDR Switching
 - Automatic switching of local dimming and brightness settings
 - Manual mode switching (Ctrl + Alt + Z)
 - Excluding Applications from Automatic Mode Switching
@@ -31,14 +32,18 @@ When running in SDR, the program automatically switches the monitor to Gaming mo
 
 If you don't want an application to trigger automatic mode switching, you can add it to the exclusion list. In the settings, click "Choose Running Process", find the application you want, and add it to the list.
 
-If you're not sure which application triggered a mode switch, hover over the program's system tray icon after the mode switches automatically. A tooltip will show the name of the process that triggered it. 
+If you're not sure which program triggered a mode switch, click the program icon in the system tray right after the switch occurs. A pop-up menu will show the program's name and let you add it to the exclusion list.
+
+## HDR
+The program can automatically enable HDR when launching selected games.
 
 ## License
 
 MIT
 
 ## Русский
-<img width="1382" height="557" alt="изображение" src="https://github.com/user-attachments/assets/467d008f-9043-481c-a4ed-7eafc37328d8" />
+<img width="1381" height="557" alt="изображение" src="https://github.com/user-attachments/assets/d6de1a7f-1584-417c-8b10-6411b5ad9ad4" />
+
 
 
 Python-утилита для автоматического переключения настроек мониторов Titan Army.
@@ -50,7 +55,7 @@ Python-утилита для автоматического переключен
 
 - Автоматическое обнаружение игр
 - Автоматическое обнаружение медиаплееров (MPC-HC, MPC-BE, VLC, PotPlayer)
-- Обнаружение HDR
+- Автоматическое переключение HDR
 - Автоматическое переключение режима локального затемнения и яркости
 - Ручное переключение режимов (Ctrl + Alt + Z)
 - Исключение программ из автоматического переключения режимов
@@ -69,7 +74,11 @@ Python-утилита для автоматического переключен
 
 Если не нужно, чтобы программа влияла на автоматическое переключение режимов, можно добавить её в исключения. В настройках нажмите «Выбрать из запущенных», найдите нужную программу и добавьте её в список.
 
-Если не знаете, какая программа вызвала переключение, наведите курсор на иконку программы в трее после автоматичской смены режима. Во всплывающей подсказке будет указано имя процесса, который её вызвал.
+Если вы не знаете, какая программа вызвала переключение, нажмите на значок программы в системном трее сразу после смены режима. Во всплывающем меню будет указано имя программы и доступна возможность добавить её в исключения.
+
+## HDR
+
+Программа позволяет настроить автоматическое включение режима HDR при запуске выбранных игр.
 
 ## License
 
