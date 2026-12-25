@@ -1069,7 +1069,7 @@ custom_excluded_processes = []
 halo_verified_value = None  # значение Halo, уже сверенное с монитором (одинаковые уровни в обоих режимах)
 halo_readable = None  # умеет ли монитор отдавать текущий Halo (0x46): None – не проверяли, False – нет
 # Версия программы и репозиторий для проверки обновлений. При выпуске новой версии меняется только APP_VERSION.
-APP_VERSION = "1.6.1"
+APP_VERSION = "1.6.0"
 GITHUB_REPO = "tawiss-cloud/TA-toggle"
 legacy_migrated = False     # настройки уже перенесены из папки программы в AppData
 
@@ -3333,6 +3333,7 @@ class ProgramListEditor:
         add_row = add_card.add_row()
         entry = ui_entry(add_row.left, pal, textvariable=self._entry_var, width=30)
         entry.pack(side="left", ipady=5, padx=(0, 8))
+        _bind_clipboard_keys(entry)   # вставка и копирование при любой раскладке
         entry.bind("<Return>", lambda event: self.add_from_entry())
         W11Button(add_row.left, pal, t("settings_list_add"), self.add_from_entry).pack(side="left", padx=(0, 8))
         if pick_button:
