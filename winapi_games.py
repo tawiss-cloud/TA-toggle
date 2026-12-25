@@ -87,7 +87,7 @@ def process_table_cached(max_age=0.5):
 
 def running_processes():
     """{pid: имя exe в нижнем регистре} по свежему снимку (для быстрого наблюдателя за запуском игр)."""
-    return {pid: name for pid, (name, _threads) in process_table().items()}
+    return {pid: name for pid, (name, threads) in process_table().items() if threads}   # без потоков – уже завершён
 
 def is_window(hwnd):
     return bool(user32.IsWindow(hwnd))
