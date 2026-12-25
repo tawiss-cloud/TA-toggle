@@ -27,7 +27,7 @@ import tray_menu
 import ui_kit
 import updates
 import winapi_games
-from ui_kit import (UI_FONT, UI_FONT_SEMIBOLD, W11Button, W11Card, W11Icon, W11NavItem, W11Page, W11Slider, ui_bind_wheel,
+from ui_kit import (UI_FONT, UI_FONT_SEMIBOLD, W11Button, W11Card, W11Icon, W11NavItem, W11Page, W11Slider, ui_bind_wheel, ui_rebind_wheel,
                     ui_combo, ui_entry, ui_label, ui_palette, ui_scrolled_page, ui_setup_ttk, ui_style_window, ui_toggle)
 
 # ===================== НАСТРОЙКИ =====================
@@ -3385,6 +3385,7 @@ class ProgramListEditor:
             child.destroy()
         card = W11Card(self._list_holder, pal)
         card.pack(fill="x")
+        self._card, self._wraps = card, {}
         if not self.items:
             card.add_row(None, desc=self.empty_text)
         items = self.items
@@ -3393,16 +3394,23 @@ class ProgramListEditor:
         for item in items:
             description = self.describe(item) if self.describe else None
             row = card.add_row(item["name"], desc=description or None)
+            self._wraps[item["name"]] = row.left.master.master
             tk.Label(row.left.master, image=self._icon(item["name"]), bg=pal["card"], bd=0).pack(
                 side="left", padx=(0, 12), before=row.left)
             if self.with_toggle:
                 variable = tk.BooleanVar(value=bool(item.get("on")))
                 variable.trace_add("write", lambda *a, it=item, v=variable: it.__setitem__("on", bool(v.get())))
-                # строка переезжает сразу; пересборка через after(0) – не изнутри обработчика самого переключателя
-                ui_toggle(row.right, pal, variable, command=lambda: self.window.after(0, self._render)).pack(side="right")
+                # строка переезжает сразу; перестановка через after(0) – не изнутри обработчика самого переключателя
+                ui_toggle(row.right, pal, variable, command=lambda: self.window.after(0, self._reorder)).pack(side="right")
             W11Button(row.right, pal, t("settings_list_remove"), lambda n=item["name"]: self.remove(n),
                       padx=12, pady=4).pack(side="right", padx=(0, 14) if self.with_toggle else (0, 0))
+        ui_rebind_wheel(card)   # у новых строк своей привязки колеса нет
         self.update_scroll()
+
+    def _reorder(self):
+        """Включённые – вверх, без пересоздания строк."""
+        items = sorted(self.items, key=lambda it: not it.get("on"))
+        self._card.reorder([self._wraps[item["name"]] for item in items])
 
     def pick_running(self):
         """Окно со списком запущенных программ с видимыми окнами: двойной щелчок или «Добавить» добавляет выбранную."""
