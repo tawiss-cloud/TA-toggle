@@ -87,7 +87,7 @@ current_game = None
 
 
 def _sanitize_hdr_games(raw):
-    """Список недавних игр из файла настроек: только корректные записи, без повторов, не больше HDR_GAMES_MAX."""
+    """Список недавних игр из файла настроек: только корректные записи, без повторов, с тем же пределом, что в _trim_list."""
     result, seen = [], set()
     for item_ in raw:
         if not isinstance(item_, dict):
@@ -102,8 +102,7 @@ def _sanitize_hdr_games(raw):
             "hdr": item_.get("hdr") is True,
             "last_seen": float(last) if isinstance(last, (int, float)) and not isinstance(last, bool) else None,
         })
-        if len(result) >= HDR_GAMES_MAX:
-            break
+    _trim_list(result)
     return result
 
 
@@ -157,15 +156,21 @@ def note_launch(name):
             changed = True
     return changed
 
-def _trim_games():
-    """Оставляет в списке не больше HDR_GAMES_MAX игр: вытесняет самую давнюю игру без HDR, а если HDR включён у всех,
-    самую давнюю. Только что добавленную (индекс 0) не трогает. Вызывать под hdr_games_lock. True, если что-то вытеснено."""
+def _trim_list(games):
+    """Держит список в пределах HDR_GAMES_MAX, вытесняя самые давние игры без HDR. Игры с включённым HDR не удаляются
+    никогда, самая свежая (индекс 0) тоже – поэтому список бывает длиннее предела. True, если что-то вытеснено."""
     trimmed = False
-    while len(hdr_games) > HDR_GAMES_MAX:
-        candidates = [i for i in range(len(hdr_games) - 1, 0, -1) if not hdr_games[i]["hdr"]]
-        del hdr_games[candidates[0] if candidates else len(hdr_games) - 1]
-        trimmed = True
+    for i in range(len(games) - 1, 0, -1):
+        if len(games) <= HDR_GAMES_MAX:
+            break
+        if not games[i]["hdr"]:
+            del games[i]
+            trimmed = True
     return trimmed
+
+def _trim_games():
+    """_trim_list для списка недавних игр. Вызывать под hdr_games_lock."""
+    return _trim_list(hdr_games)
 
 def find_unreal_exe(path):
     """Игры на Unreal: exe в корне – только запускатель, а работает <Игра>\\Binaries\\Win64\\*-Shipping.exe.
@@ -740,11 +745,11 @@ def apply_ui_changes(enabled, flags, removed, added=()):
     hdr_auto_enabled = bool(enabled)
     with hdr_games_lock:
         hdr_games[:] = [g for g in hdr_games if g["name"] not in removed]
-        for name in added:
-            add_game(name, flags.get(name, True))
         for g in hdr_games:
             if g["name"] in flags:
                 g["hdr"] = bool(flags[g["name"]])
+        for name in added:
+            add_game(name, flags.get(name, True))
     _after_changes()
 
 
