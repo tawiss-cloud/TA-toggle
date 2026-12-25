@@ -84,6 +84,17 @@ class IconCache:
                 self._failed.add(key)
         return png if os.path.isfile(png) else None
 
+    def put(self, key, *exe_paths):
+        """Сохраняет значок игры из указанного exe (игра не запущена). Пути пробуются по порядку. True, если вышло."""
+        for exe_path in exe_paths:
+            try:
+                if self._extract_png and self._extract_png(exe_path, self.file(key), self.size):
+                    self._failed.discard(key)
+                    return True
+            except Exception as e:
+                self._log(f"Не удалось сохранить значок игры {key}: {e}")
+        return False
+
     def cleanup(self, keep_keys):
         """Удаляет из кэша значки игр, которых нет в keep_keys (имена процессов), и недокачанные .tmp. Файлы моложе
         минуты не трогаем: значок мог только что сохраниться для игры, которую ещё не успели записать в список.
