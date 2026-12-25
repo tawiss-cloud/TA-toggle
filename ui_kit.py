@@ -596,14 +596,24 @@ class W11Card(tk.Canvas):
             _paint(self, w, h, self.pal["bg"], [("rrect", 0, 0, w, h, 8, self.pal["card"], self.pal["border"])], tag="bg")
             self.tag_lower("bg")
 
+    def reorder(self, wraps):
+        """Переставляет готовые строки без пересоздания виджетов: ничего не мигает."""
+        for n, wrap in enumerate(wraps):
+            wrap.grid_configure(row=n)
+            if n:
+                wrap.divider.pack(fill="x", before=wrap.inner)
+            else:
+                wrap.divider.pack_forget()
+
     def add_row(self, title=None, desc=None, desc_color=None):
         p = self.pal
         n, self._rows = self._rows, self._rows + 1
         wrap = tk.Frame(self.body, bg=p["card"])
         wrap.grid(row=n, column=0, sticky="ew")
+        wrap.divider = tk.Frame(wrap, height=1, bg=p["divider"])   # черта над строкой; у первой скрыта
         if n > 0:
-            tk.Frame(wrap, height=1, bg=p["divider"]).pack(fill="x")
-        inner = tk.Frame(wrap, bg=p["card"])
+            wrap.divider.pack(fill="x")
+        wrap.inner = inner = tk.Frame(wrap, bg=p["card"])
         inner.pack(fill="x", padx=16, pady=9)
         right = tk.Frame(inner, bg=p["card"])
         right.pack(side="right", padx=(16, 0))
@@ -740,12 +750,21 @@ def _on_scrollbar(canvas, *args):
 
 def ui_bind_wheel(widget, canvas):
     """Прокрутка страницы колесом мыши над любым вложенным виджетом."""
+    widget._wheel_canvas = canvas      # чтобы привязать колесо и к виджетам, созданным позже (ui_rebind_wheel)
     def on_wheel(event):
         _scroll_later(canvas, int(-event.delta / 120) or (-1 if event.delta > 0 else 1))
         return "break"
     widget.bind("<MouseWheel>", on_wheel, add="+")
     for child in widget.winfo_children():
         ui_bind_wheel(child, canvas)
+
+def ui_rebind_wheel(widget):
+    """Привязывает колесо к заново созданному виджету на уже настроенной странице."""
+    parent = widget.master
+    while parent is not None and not hasattr(parent, "_wheel_canvas"):
+        parent = parent.master
+    if parent is not None:
+        ui_bind_wheel(widget, parent._wheel_canvas)
 
 def _set_composited(widget, on):
     """WS_EX_COMPOSITED: Windows собирает окно со всеми вложенными виджетами в буфере и выводит целиком –
