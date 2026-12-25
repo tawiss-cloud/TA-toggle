@@ -167,6 +167,27 @@ def _trim_games():
         trimmed = True
     return trimmed
 
+def find_unreal_exe(path):
+    """Игры на Unreal: exe в корне – только запускатель, а работает <Игра>\\Binaries\\Win64\\*-Shipping.exe.
+    Возвращает такие файлы рядом с выбранным exe (пустой список – это не Unreal). Смотрим только имена в папках."""
+    def entries(folder):
+        try:
+            return {name.lower(): os.path.join(folder, name) for name in os.listdir(folder)}
+        except OSError:
+            return {}
+    top = entries(os.path.dirname(path))
+    if "engine" not in top:      # без папки Engine рядом не гадаем: это может быть общая папка с разными играми
+        return []
+    found = []
+    for name, folder in sorted(top.items()):
+        if name == "engine":     # там служебные программы движка
+            continue
+        for platform in ("win64", "wingdk"):
+            binaries = entries(entries(entries(folder).get("binaries", folder + os.sep + "-")).get(platform, folder + os.sep + "-")) \
+                if os.path.isdir(folder) else {}
+            found += [full for exe, full in sorted(binaries.items()) if exe.endswith("-shipping.exe")]
+    return found
+
 def add_game(name, hdr=True):
     """Добавляет игру в список вручную (из окна настроек) наверх; даты запуска у неё нет. Если игра уже есть, меняет
     только переключатель HDR. True, если список изменился."""
