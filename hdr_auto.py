@@ -62,6 +62,7 @@ def configure(**dependencies):
 # ===== Авто-HDR для игр =====
 HDR_GAMES_MAX = 20                 # сколько недавних игр хранится в списке
 HDR_RELEASE_GRACE = 3.0            # сколько секунд ждать, если у живой игры пропали все окна (её окно могло пересоздаваться)
+HDR_RESTART_WAIT = 1.0             # сколько секунд ждать после закрытия игры: вдруг это перезапуск процесса
 HDR_VERIFY_TIMEOUT = 6.0           # сколько секунд ждать, пока Windows применит смену HDR
 HDR_NOTE_SAVE_INTERVAL = 3600      # повторный запуск уже первой в списке игры пишем в файл не чаще, чем раз в час
 hdr_auto_enabled = False           # главный переключатель (по умолчанию выключен)
@@ -152,13 +153,32 @@ def note_launch(name):
             changed = position != 0 or (now - (entry.get("last_seen") or 0)) >= HDR_NOTE_SAVE_INTERVAL
             entry["last_seen"] = now
         hdr_games.insert(0, entry)
-        while len(hdr_games) > HDR_GAMES_MAX:
-            # Вытесняем самую давнюю игру без HDR; если HDR включён у всех – просто самую давнюю.
-            # Только что добавленную (индекс 0) не трогаем.
-            candidates = [i for i in range(len(hdr_games) - 1, 0, -1) if not hdr_games[i]["hdr"]]
-            del hdr_games[candidates[0] if candidates else len(hdr_games) - 1]
+        if _trim_games():
             changed = True
     return changed
+
+def _trim_games():
+    """Оставляет в списке не больше HDR_GAMES_MAX игр: вытесняет самую давнюю игру без HDR, а если HDR включён у всех,
+    самую давнюю. Только что добавленную (индекс 0) не трогает. Вызывать под hdr_games_lock. True, если что-то вытеснено."""
+    trimmed = False
+    while len(hdr_games) > HDR_GAMES_MAX:
+        candidates = [i for i in range(len(hdr_games) - 1, 0, -1) if not hdr_games[i]["hdr"]]
+        del hdr_games[candidates[0] if candidates else len(hdr_games) - 1]
+        trimmed = True
+    return trimmed
+
+def add_game(name, hdr=True):
+    """Добавляет игру в список вручную (из окна настроек) наверх; даты запуска у неё нет. Если игра уже есть, меняет
+    только переключатель HDR. True, если список изменился."""
+    with hdr_games_lock:
+        entry = _hdr_entry(name)
+        if entry is not None:
+            changed = entry["hdr"] != bool(hdr)
+            entry["hdr"] = bool(hdr)
+            return changed
+        hdr_games.insert(0, {"name": name, "hdr": bool(hdr), "last_seen": None})
+        _trim_games()
+        return True
 
 def claims(hwnd):
     """True, если HDR для этого окна ведёт авто-HDR (сессия идёт, или игра из списка с включённым HDR ждёт запуска
@@ -244,6 +264,9 @@ def _hdr_session_start(hwnd, key, name, pid=None):
     global hdr_session, hdr_failed_hwnd, hdr_owned
     session = {"hwnd": hwnd, "pid": pid or (winapi.window_pid(hwnd) if hwnd else None), "name": key,
                "we_enabled": False, "lost_since": None, "had_window": hwnd is not None}
+    # Процессы с тем же именем, уже идущие рядом с игрой (фоновые помощники), её перезапуском не считаются.
+    session["others"] = {p for p, n in winapi.running_processes().items()
+                         if p != session["pid"] and normalize_process_name(n) == key}
     state = _hdr_state_now()
     log(f"HDR-авто: игра {name} из списка, HDR сейчас: {state}")
     if state == "hdr":
@@ -286,6 +309,8 @@ def _hdr_session_end(reason):
     if session["we_enabled"]:
         _hdr_restore()
 
+_GAME_CLOSED = "игра закрыта"
+
 def _tracked_gone_reason(s):
     """None, пока игра из записи s (сессия или запомненная игра) на месте; иначе причина, по которой её больше нет.
     Если её окно пересоздали, переходим на новое; если у живого процесса пропали все окна, ждём HDR_RELEASE_GRACE секунд."""
@@ -306,7 +331,7 @@ def _tracked_gone_reason(s):
             s["had_window"] = True
             return None
     else:
-        return "игра закрыта"
+        return _GAME_CLOSED
     # Сессию, начатую по появлению процесса (до окна), окно может ждать долго: игра ещё грузится.
     grace = HDR_RELEASE_GRACE if s.get("had_window", True) else HDR_START_WINDOW_TIMEOUT
     now = time.time()
@@ -319,7 +344,23 @@ def _tracked_gone_reason(s):
 
 def _hdr_session_check():
     """Раз в секунду, пока HDR-сессия идёт: жива ли игра."""
-    reason = _tracked_gone_reason(hdr_session)
+    session = hdr_session
+    reason = _tracked_gone_reason(session)
+    if reason == _GAME_CLOSED:
+        # Игра могла перезапустить свой процесс: если процесс с тем же именем есть (или появится за
+        # HDR_RESTART_WAIT), сессия переходит на него и HDR не переключается.
+        pid = next((p for p, n in winapi.running_processes().items()
+                    if p != session["pid"] and p not in session["others"]
+                    and normalize_process_name(n) == session["name"]), None)
+        if pid:
+            session.update(pid=pid, hwnd=None, had_window=False, lost_since=None, dead_since=None)
+            log(f"HDR-авто: {session['name']} перезапущена (pid {pid}) – HDR не переключаем")
+            return
+        now = time.time()
+        if session.get("dead_since") is None:
+            session["dead_since"] = now
+        if now - session["dead_since"] < HDR_RESTART_WAIT:
+            return
     if reason:
         _hdr_session_end(reason)
 
@@ -562,6 +603,12 @@ def launch_watch_step():
         return True
     new = [(pid, name) for pid, name in processes.items() if pid not in hdr_launch_seen]
     hdr_launch_seen = set(processes)
+    session = hdr_session
+    if session is not None and session.get("dead_since") is not None:
+        with game_state_lock:           # игра закрылась: ждём перезапуск чаще, чем раз в секунду
+            if hdr_session is session:
+                _hdr_session_check()
+        return True
     if not new or hdr_session is not None:
         return True
     for pid, name in new:
@@ -663,13 +710,17 @@ def settings_data():
     return {'hdr_auto_enabled': hdr_auto_enabled, 'hdr_games': snapshot_games(), 'hdr_owned': hdr_owned}
 
 
-def apply_ui_changes(enabled, flags, removed):
+def apply_ui_changes(enabled, flags, removed, added=()):
     """Применяет правки из окна настроек: enabled – главный переключатель, flags – {имя игры: HDR вкл/выкл},
-    removed – имена игр, убранных из списка. Затем закрывает ставшую ненужной HDR-сессию и чистит значки."""
+    removed – имена игр, убранных из списка, added – имена игр, добавленных вручную. Затем закрывает ставшую ненужной
+    HDR-сессию и чистит значки. За время, пока окно было открыто, список мог пополниться играми, поэтому
+    меняется только то, что тронул пользователь."""
     global hdr_auto_enabled
     hdr_auto_enabled = bool(enabled)
     with hdr_games_lock:
         hdr_games[:] = [g for g in hdr_games if g["name"] not in removed]
+        for name in added:
+            add_game(name, flags.get(name, True))
         for g in hdr_games:
             if g["name"] in flags:
                 g["hdr"] = bool(flags[g["name"]])
