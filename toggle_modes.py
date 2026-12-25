@@ -1069,7 +1069,7 @@ custom_excluded_processes = []
 halo_verified_value = None  # значение Halo, уже сверенное с монитором (одинаковые уровни в обоих режимах)
 halo_readable = None  # умеет ли монитор отдавать текущий Halo (0x46): None – не проверяли, False – нет
 # Версия программы и репозиторий для проверки обновлений. При выпуске новой версии меняется только APP_VERSION.
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.6.1"
 GITHUB_REPO = "tawiss-cloud/TA-toggle"
 legacy_migrated = False     # настройки уже перенесены из папки программы в AppData
 
@@ -3302,7 +3302,8 @@ class ProgramListEditor:
 
     Строка списка: значок, имя процесса, подпись (необязательно), переключатель (если with_toggle) и «Убрать».
     Под списком: поле ввода имени процесса, «Добавить» и «Выбрать из запущенных» (если pick_button). Строки с включённым
-    переключателем показаны выше остальных. Правки копятся в items и
+    переключателем показаны выше остальных – порядок обновляется при открытии окна или вкладки (resort), а не сразу
+    после щелчка. Правки копятся в items и
     применяются кнопкой «Сохранить» окна настроек. Элемент списка – словарь {"name": имя процесса, "on": переключатель
     (если with_toggle), ...}; лишние поля (например, last_seen) сохраняются как есть.
     """
@@ -3337,6 +3338,7 @@ class ProgramListEditor:
         if pick_button:
             W11Button(add_row.left, pal, t("settings_list_running"), self.pick_running).pack(side="left")
         ui_label(add_row.right, pal, "").pack()
+        self._order = self._sorted_names()                  # порядок строк на экране
         self._render()
 
     def names(self):
@@ -3388,10 +3390,8 @@ class ProgramListEditor:
         self._card, self._wraps = card, {}
         if not self.items:
             card.add_row(None, desc=self.empty_text)
-        items = self.items
-        if self.with_toggle:   # включённые – вверх; внутри групп порядок прежний (свежие выше)
-            items = sorted(items, key=lambda it: not it.get("on"))
-        for item in items:
+        position = {name: n for n, name in enumerate(self._order)}
+        for item in sorted(self.items, key=lambda it: position.get(it["name"], -1)):   # только что добавленные – сверху
             description = self.describe(item) if self.describe else None
             row = card.add_row(item["name"], desc=description or None)
             self._wraps[item["name"]] = row.left.master.master
@@ -3400,17 +3400,24 @@ class ProgramListEditor:
             if self.with_toggle:
                 variable = tk.BooleanVar(value=bool(item.get("on")))
                 variable.trace_add("write", lambda *a, it=item, v=variable: it.__setitem__("on", bool(v.get())))
-                # строка переезжает сразу; перестановка через after(0) – не изнутри обработчика самого переключателя
-                ui_toggle(row.right, pal, variable, command=lambda: self.window.after(0, self._reorder)).pack(side="right")
+                ui_toggle(row.right, pal, variable).pack(side="right")
             W11Button(row.right, pal, t("settings_list_remove"), lambda n=item["name"]: self.remove(n),
                       padx=12, pady=4).pack(side="right", padx=(0, 14) if self.with_toggle else (0, 0))
+        self._order = [name for name in self._wraps]
         ui_rebind_wheel(card)   # у новых строк своей привязки колеса нет
         self.update_scroll()
 
-    def _reorder(self):
-        """Включённые – вверх, без пересоздания строк."""
-        items = sorted(self.items, key=lambda it: not it.get("on"))
-        self._card.reorder([self._wraps[item["name"]] for item in items])
+    def _sorted_names(self):
+        """Включённые – вверх; внутри групп порядок прежний (свежие выше)."""
+        items = sorted(self.items, key=lambda it: not it.get("on")) if self.with_toggle else self.items
+        return [item["name"] for item in items]
+
+    def resort(self):
+        """Переставить строки по текущим переключателям, без пересоздания."""
+        order = self._sorted_names()
+        if order != self._order:
+            self._order = order
+            self._card.reorder([self._wraps[name] for name in order])
 
     def pick_running(self):
         """Окно со списком запущенных программ с видимыми окнами: двойной щелчок или «Добавить» добавляет выбранную."""
@@ -3765,6 +3772,8 @@ def create_settings_window(start_page="general"):
                 fn()
 
         def show_page(key):
+            if key == "hdr":
+                hdr_editor.resort()     # пока вкладка ещё не показана: строки не прыгают на глазах
             for k, holder in holders.items():
                 holder.pack_forget()
                 nav_items[k].set_selected(k == key)
