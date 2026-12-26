@@ -715,37 +715,55 @@ def _safe_untrace(variable, trace):
     except Exception:
         pass
 
-_FRAME_MS = 16   # не чаще ~60 кадров в секунду: каждый кадр перерисовывает всё окно
+_FRAME_MS = 15      # пауза между кадрами плавной прокрутки
+_EASE = 0.35        # какую долю оставшегося пути проходим за кадр
 
-def _scroll_later(canvas, steps=0, moveto=None):
-    """Накопить шаги колеса и ползунка и применить их одним сдвигом за кадр."""
-    pending = getattr(canvas, "_scroll_pending", None)
-    total, target = pending or (0, None)
-    if moveto is None:
-        total += steps
+def _page_size(canvas):
+    """(высота содержимого, высота видимой части) в пикселях."""
+    box = canvas.bbox("all")
+    return (box[3] - box[1] if box else 0), canvas.winfo_height()
+
+def _scroll_later(canvas, steps):
+    """Щелчки колеса сдвигают цель, а страница плавно доезжает до неё за несколько кадров."""
+    total, view = _page_size(canvas)
+    if total <= view:                       # всё помещается – крутить нечего (сам Tk такой сдвиг позволяет)
+        _stop_scroll(canvas)
+        canvas.yview_moveto(0)
+        return
+    target = getattr(canvas, "_scroll_target", None)
+    start = round(canvas.yview()[0] * total) if target is None else target
+    canvas._scroll_target = max(0, min(total - view, start + steps * max(1, view // 10)))   # шаг как у Tk
+    if target is None:
+        canvas._scroll_job = canvas.after(1, _scroll_frame, canvas)
+
+def _scroll_frame(canvas):
+    total, view = _page_size(canvas)
+    if total <= view:
+        _stop_scroll(canvas)
+        canvas.yview_moveto(0)
+        return
+    target = min(canvas._scroll_target, total - view)
+    current = round(canvas.yview()[0] * total)
+    left = target - current
+    step = int(left * _EASE) or (1 if left > 0 else -1)
+    if abs(left) <= 1:
+        step = left
+    canvas.yview_moveto((current + step) / total)
+    if step == left or round(canvas.yview()[0] * total) == current:    # доехали или дальше некуда
+        canvas._scroll_target = None
     else:
-        total, target = 0, moveto        # положение ползунка отменяет более ранние шаги
-    canvas._scroll_pending = (total, target)
-    if pending is None:
-        def apply():
-            total, target = canvas._scroll_pending
-            canvas._scroll_pending = None
-            box = canvas.bbox("all")
-            if box and box[3] - box[1] <= canvas.winfo_height():   # всё помещается – крутить нечего
-                canvas.yview_moveto(0)     # сам Tk такую страницу сдвигать позволяет
-                return
-            if target is not None:
-                canvas.yview_moveto(target)
-            if total:
-                canvas.yview_scroll(total, "units")
-        canvas.after(_FRAME_MS, apply)
+        canvas._scroll_job = canvas.after(_FRAME_MS, _scroll_frame, canvas)
+
+def _stop_scroll(canvas):
+    if getattr(canvas, "_scroll_target", None) is not None:
+        canvas.after_cancel(canvas._scroll_job)
+        canvas._scroll_target = None
 
 def _on_scrollbar(canvas, *args):
-    if args[0] == "moveto":
-        _scroll_later(canvas, moveto=float(args[1]))
-    elif args[2] == "units":
+    if args[0] == "scroll" and args[2] == "units":
         _scroll_later(canvas, int(args[1]))
-    else:
+    else:                       # ползунок тащат мышью – идём за ним сразу, без доводки
+        _stop_scroll(canvas)
         canvas.yview(*args)
 
 def ui_bind_wheel(widget, canvas):
